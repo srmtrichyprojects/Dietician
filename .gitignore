@@ -1,0 +1,34 @@
+bin/
+obj/
+node_modules/
+dist/
+.angular/
+.vs/
+*.user
+
+# Visual Studio / .NET extras
+*.suo
+TestResults/
+
+# Angular / Node extras
+out-tsc/
+coverage/
+npm-debug.log*
+yarn-error.log*
+
+# Env, certificates, uploads, logs
+.env
+.env.*
+*.pfx
+**/uploads/
+**/Uploads/
+*.log
+logs/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+
+# Release zips
+*.zip

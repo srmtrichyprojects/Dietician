@@ -1,0 +1,34 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "db: start PostgreSQL (docker)",
+      "type": "shell",
+      "command": "docker compose up -d",
+      "problemMatcher": []
+    },
+    {
+      "label": "api: run (.NET 10)",
+      "type": "shell",
+      "command": "dotnet run --project backend/src/NutriCare.Api",
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "group": "nutricare" }
+    },
+    {
+      "label": "web: run (Angular 20)",
+      "type": "shell",
+      "command": "npm start",
+      "options": { "cwd": "${workspaceFolder}/frontend" },
+      "isBackground": true,
+      "problemMatcher": [],
+      "presentation": { "panel": "dedicated", "group": "nutricare" }
+    },
+    {
+      "label": "NutriCare: start everything",
+      "dependsOn": ["db: start PostgreSQL (docker)", "api: run (.NET 10)", "web: run (Angular 20)"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    }
+  ]
+}
