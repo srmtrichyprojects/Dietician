@@ -1,4 +1,4 @@
-# NutriCare — Hospital Diet Management System
+# Dietician Management System
 **Trichy SRM Medical College Hospital & Research Centre**
 
 Angular 20 · .NET 10 Web API (Clean Architecture) · PostgreSQL
