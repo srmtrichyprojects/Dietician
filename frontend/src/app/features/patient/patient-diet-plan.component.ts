@@ -62,7 +62,58 @@ import { dateTimeOf, isoToDisp, responseClass } from '../../core/util';
             @if (!day.slots.length) {
               <p class="py-8 text-center text-sm text-slate-400">Nothing to show yet</p>
             } @else {
-              <div class="flex flex-col gap-3">
+              <div class="hidden md:block border border-slate-200 rounded-xl overflow-hidden">
+                <div class="overflow-x-auto overflow-y-hidden">
+                  <table class="w-full">
+                    <thead>
+                      <tr class="bg-slate-50 border-b border-slate-200">
+                        <th class="th">Meal</th>
+                        <th class="th">Food</th>
+                        <th class="th">Servings</th>
+                        <th class="th">Calories (kcal)</th>
+                        <th class="th">Consumption</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                      @for (slot of day.slots; track slot.slot) {
+                        @for (item of slot.items; track $index; let idx = $index) {
+                          <tr class="hover:bg-slate-50 transition-colors align-top">
+                            @if (idx === 0) {
+                              <td class="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap" [attr.rowspan]="slot.items.length">{{ slot.slot }}</td>
+                            }
+                            <td class="px-4 py-3.5 text-sm font-medium text-slate-800">{{ item.foodName }}</td>
+                            <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ item.servings }} {{ item.unit }}</td>
+                            <td class="px-4 py-3.5 text-sm font-semibold text-slate-700 whitespace-nowrap">{{ item.calories }} kcal</td>
+                            @if (idx === 0) {
+                              <td class="px-4 py-3.5 whitespace-nowrap" [attr.rowspan]="slot.items.length">
+                                @if (hasConsumption(slot.consumptionStatus)) {
+                                  <div class="flex flex-col items-start gap-1">
+                                    <span class="chip text-[11px]" [class]="respClass(slot.consumptionStatus)">{{ slot.consumptionStatus }}</span>
+                                    @if (slot.reportedAtUtc) {
+                                      <span class="text-xs text-slate-400">Recorded {{ fmtDateTime(slot.reportedAtUtc) }}</span>
+                                    }
+                                  </div>
+                                } @else {
+                                  <span class="text-xs text-slate-400">{{ slot.consumptionStatus }}</span>
+                                }
+                              </td>
+                            }
+                          </tr>
+                        }
+                      }
+                    </tbody>
+                    <tfoot>
+                      <tr class="bg-slate-50 border-t border-slate-200">
+                        <td colspan="3" class="px-4 py-3.5 text-sm font-bold text-slate-900">Total calories</td>
+                        <td class="px-4 py-3.5 text-sm font-bold text-emerald-700 whitespace-nowrap">{{ day.totalCalories }} kcal</td>
+                        <td class="px-4 py-3.5"></td>
+                      </tr>
+                    </tfoot>
+                  </table>
+                </div>
+              </div>
+
+              <div class="md:hidden flex flex-col gap-3">
                 @for (slot of day.slots; track slot.slot) {
                   <div class="border border-slate-200 rounded-xl overflow-hidden">
                     <div class="px-4 py-2.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2">

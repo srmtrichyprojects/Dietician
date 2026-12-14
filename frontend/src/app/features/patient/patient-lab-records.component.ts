@@ -21,7 +21,52 @@ import { IconComponent } from '../../shared/icon.component';
     } @else if (!tests().length) {
       <div class="card p-10 text-center text-sm text-slate-400">Nothing to show yet</div>
     } @else {
-      <div class="flex flex-col gap-3">
+      <div class="hidden md:block card overflow-hidden">
+        <div class="overflow-x-auto overflow-y-hidden">
+          <table class="w-full">
+            <thead>
+              <tr class="bg-slate-50 border-b border-slate-200">
+                <th class="th">Test name</th>
+                <th class="th">Requested date</th>
+                <th class="th">Status</th>
+                <th class="th">Report</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              @for (t of tests(); track t.id) {
+                <tr class="hover:bg-slate-50 transition-colors align-top">
+                  <td class="px-4 py-3.5 text-sm font-semibold text-slate-800">{{ t.testName }}</td>
+                  <td class="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">{{ fmtDateTime(t.requestedAtUtc) }}</td>
+                  <td class="px-4 py-3.5 whitespace-nowrap">
+                    <span class="chip" [class]="t.status === 'Reported' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'">
+                      {{ t.status }}
+                    </span>
+                  </td>
+                  <td class="px-4 py-3.5 text-sm">
+                    @if (t.status === 'Reported' && t.reportFiles.length) {
+                      <div class="flex flex-col gap-1.5">
+                        @for (f of t.reportFiles; track f.id) {
+                          <div class="flex items-center gap-3 flex-wrap">
+                            <span class="text-xs font-medium text-slate-800">{{ f.fileName }}</span>
+                            <div class="flex items-center gap-2">
+                              <button type="button" (click)="view(f)" class="text-xs font-medium text-emerald-700 hover:text-emerald-900 underline decoration-dotted underline-offset-2">View</button>
+                              <button type="button" (click)="download(f)" class="text-xs font-medium text-emerald-700 hover:text-emerald-900 underline decoration-dotted underline-offset-2">Download</button>
+                            </div>
+                          </div>
+                        }
+                      </div>
+                    } @else {
+                      <span class="text-slate-400">—</span>
+                    }
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="md:hidden flex flex-col gap-3">
         @for (t of tests(); track t.id) {
           <section class="card p-4 sm:p-5 flex flex-col gap-3">
             <div class="flex items-start justify-between gap-3 flex-wrap">
