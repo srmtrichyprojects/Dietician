@@ -139,6 +139,10 @@ const TEAM_NAMES: Record<string, string> = {
           <input class="input" name="subject" maxlength="100" [(ngModel)]="subject" placeholder="Short subject (shown in the table)" />
         </label>
         <label class="flex flex-col gap-1.5">
+          <span class="text-xs font-semibold text-slate-500">Subject</span>
+          <input class="input" name="subject" maxlength="100" [(ngModel)]="subject" placeholder="Short subject (shown in the table)" />
+        </label>
+        <label class="flex flex-col gap-1.5">
           <span class="text-xs font-semibold text-slate-500">Query</span>
           <textarea class="input resize-none" rows="4" name="text" [(ngModel)]="text" placeholder="Write your query…"></textarea>
         </label>
