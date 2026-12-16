@@ -717,8 +717,8 @@ export class PatientDetailComponent implements OnDestroy {
     const tests = this.allLabTestsDesc();
     const rows = tests.length
       ? tests.map(t => [
-          String(t.orderNo),
           dateTimeOf(t.requestedAtUtc),
+          t.orderCode,
           `${t.testName}${t.isMandatory ? ' *' : ''}`,
           t.reportFiles.length ? t.reportFiles.map(f => f.fileName).join('\n') : 'Awaiting upload',
           t.reportFiles.length ? t.reportFiles.map(f => dateTimeOf(f.uploadedAtUtc)).join('\n') : '-'
@@ -727,9 +727,9 @@ export class PatientDetailComponent implements OnDestroy {
     const bytes = makePdf(
       'Lab Reports',
       `Patient: ${p.name} | UHID: ${p.uhid} | IP No: ${p.ipNo} | Generated: ${generated}`,
-      ['Order No', 'Ordered at', 'Test name', 'Uploaded document', 'Uploaded at'],
+      ['Ordered at', 'Order No', 'Test name', 'Uploaded document', 'Uploaded at'],
       rows,
-      [70, 120, 210, 210, 120]
+      [110, 130, 190, 190, 110]
     );
     download(`LabReports_${p.uhid}_${dateCompact}.pdf`, new Uint8Array(bytes), 'application/pdf');
   }

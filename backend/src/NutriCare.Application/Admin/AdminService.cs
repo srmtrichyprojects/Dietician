@@ -524,7 +524,7 @@ public class AdminService : IAdminService
         var labs = labRows.Select(t => new LabTestDto(
             t.Id, t.PatientId, p.Name, p.Uhid, p.IpNo, t.TestName, t.Instruction, t.Priority, t.OrderNo, t.IsMandatory, t.SortOrder, t.Status,
             t.RequestedByDoctor?.FullName ?? "", t.RequestedAtUtc, t.ReportedAtUtc,
-            t.ReportFiles.OrderBy(f => f.Id).Select(f => new LabTestReportFileDto(f.Id, f.FileName, f.ContentType, f.SizeBytes, f.UploadedAtUtc)).ToList())).ToList();
+            t.ReportFiles.OrderBy(f => f.Id).Select(f => new LabTestReportFileDto(f.Id, f.FileName, f.ContentType, f.SizeBytes, f.UploadedAtUtc)).ToList(), t.OrderCode)).ToList();
 
         var queries = await _db.Queries.AsNoTracking().Where(q => q.PatientId == patientId).Select(q => q.Status).ToListAsync(ct);
         var qSummary = new AdminReportQueriesSummaryDto(queries.Count, queries.Count(s => s == QueryStatus.Pending), queries.Count(s => s == QueryStatus.Resolved));

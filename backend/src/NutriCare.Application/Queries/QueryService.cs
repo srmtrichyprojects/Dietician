@@ -11,12 +11,12 @@ public record QueryItemDto(
     string Text, string LastFromName, string FromRole, string ToRole, string PeerRole,
     string FromPersonName, string ToPersonName,
     string Status, bool AwaitingMe, DateTime LastAtUtc, int Messages,
-    string? ResolvedByName, DateTime? ResolvedAtUtc);
+    string? ResolvedByName, DateTime? ResolvedAtUtc, string? Subject = null, bool CanResolve = false);
 
 public record QueryMessageDto(int Id, string SenderName, string SenderRole, string Text, DateTime SentAtUtc, bool Mine);
 public record QueryDetailDto(QueryItemDto Query, List<QueryMessageDto> Messages);
 /// <summary>PatientId for patient queries; WardId for Transport → Nurse (ward) queries; neither for Transport → Kitchen.</summary>
-public record CreateQueryRequest(int? PatientId, int? WardId, UserRole ToRole, string Text);
+public record CreateQueryRequest(int? PatientId, int? WardId, UserRole ToRole, string Text, string? Subject = null);
 public record ReplyRequest(string Text);
 
 public interface IQueryService
@@ -133,7 +133,7 @@ public static class QueryRules
 public static class QueryThreads
 {
     /// <summary>New query from the raise form / workflow. Joins the existing thread when there is one.</summary>
-    public static async Task<Query> RaiseAsync(IAppDbContext db, int senderId, UserRole sender, UserRole to, int? patientId, int? wardId, string text, CancellationToken ct)
+    public static async Task<Query> RaiseAsync(IAppDbContext db, int senderId, UserRole sender, UserRole to, int? patientId, int? wardId, string text, CancellationToken ct, string? subject = null)
     {
         var q = await db.Queries.Include(x => x.Messages)
             .Where(x => x.PatientId == patientId && x.WardId == wardId &&
@@ -141,7 +141,7 @@ public static class QueryThreads
             .OrderBy(x => x.Id).FirstOrDefaultAsync(ct);
         if (q == null)
         {
-            q = new Query { PatientId = patientId, WardId = wardId, CreatedById = senderId, FromRole = sender, ToRole = to, Text = text };
+            q = new Query { PatientId = patientId, WardId = wardId, CreatedById = senderId, FromRole = sender, ToRole = to, Text = text, Subject = subject };
             db.Queries.Add(q);
         }
         else
@@ -152,6 +152,7 @@ public static class QueryThreads
                 q.ToRole = to;
                 q.ResolvedById = null;
                 q.ResolvedAtUtc = null;
+                if (!string.IsNullOrWhiteSpace(subject)) q.Subject = subject;
             }
             q.Status = QueryStatus.Pending;
         }
@@ -218,7 +219,7 @@ public class QueryService : IQueryService
             last?.Text ?? q.Text, last?.Sender.FullName ?? q.CreatedBy.FullName, q.FromRole.ToString(), q.ToRole.ToString(), peer.ToString(),
             fromPerson, toPerson,
             q.Status.ToString(), awaitingMe, q.LastActivityAt, q.Messages.Count,
-            q.ResolvedBy?.FullName, q.ResolvedAtUtc);
+            q.ResolvedBy?.FullName, q.ResolvedAtUtc, q.Subject, q.Status == QueryStatus.Pending && q.FromRole == _me.Role);
     }
 
     /// <summary>Every thread of the current user. Pending threads first (awaiting me first), resolved ones below.</summary>
@@ -261,6 +262,9 @@ public class QueryService : IQueryService
     {
         var text = req.Text?.Trim() ?? "";
         if (text.Length == 0) throw new AppException("Type your query first.");
+        var subject = req.Subject?.Trim() ?? "";
+        if (subject.Length == 0) throw new AppException("Enter a subject for the query.");
+        if (subject.Length > 100) throw new AppException("The subject can be at most 100 characters.");
         if (!QueryRules.Recipients.TryGetValue(_me.Role, out var allowed) || !allowed.Contains(req.ToRole))
             throw new AppException("You cannot send a query to that role.");
 
@@ -288,7 +292,7 @@ public class QueryService : IQueryService
             patientId = pat.Id;
         }
 
-        var q = await QueryThreads.RaiseAsync(_db, _me.Id, _me.Role, req.ToRole, patientId, wardId, text, ct);
+        var q = await QueryThreads.RaiseAsync(_db, _me.Id, _me.Role, req.ToRole, patientId, wardId, text, ct, subject);
         await _audit.LogAsync("QueryRaised", $"To {req.ToRole}: {text}", patientId, ct: ct);
         await _db.SaveChangesAsync(ct);
         return await ToDetailAsync(await LoadAsync(q.Id, ct), ct);
@@ -309,6 +313,8 @@ public class QueryService : IQueryService
     public async Task<QueryDetailDto> ResolveAsync(int id, CancellationToken ct)
     {
         var q = await LoadAsync(id, ct);
+        if (q.FromRole != _me.Role)
+            throw new AppException("Only the person who raised the query can mark it as resolved.", 403);
         if (q.Status != QueryStatus.Resolved)
         {
             q.Status = QueryStatus.Resolved;

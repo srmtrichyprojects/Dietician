@@ -31,6 +31,7 @@ public interface IAppDbContext
     DbSet<QueryMessage> QueryMessages { get; }
     DbSet<LabTest> LabTests { get; }
     DbSet<LabTestReportFile> LabTestReportFiles { get; }
+    DbSet<LabTestView> LabTestViews { get; }
     DatabaseFacade Database { get; }
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }

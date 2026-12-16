@@ -706,7 +706,8 @@ public static class DbSeeder
         // ── queries (one chat thread per patient + pair of roles; Transport ward queries have no patient) ──
         Query Q(string? key, int? ward, AppUser from, UserRole fromRole, UserRole to, QueryStatus st, AppUser? resolvedBy, int minutesAgo, params (AppUser who, UserRole role, string text, int minsAgo)[] msgs)
         {
-            var q = new Query { CreatedBy = from, FromRole = fromRole, ToRole = to, Text = msgs[0].text, Status = st, CreatedAt = now.AddMinutes(-minutesAgo) };
+            var subj = msgs[0].text.Length <= 60 ? msgs[0].text.TrimEnd('.', '?', '!') : msgs[0].text[..57].TrimEnd() + "...";
+            var q = new Query { CreatedBy = from, FromRole = fromRole, ToRole = to, Text = msgs[0].text, Subject = subj, Status = st, CreatedAt = now.AddMinutes(-minutesAgo) };
             if (key != null) q.Patient = P[key];
             if (ward != null) q.Ward = W(ward.Value);
             foreach (var m in msgs) q.Messages.Add(new QueryMessage { Sender = m.who, SenderRole = m.role, Text = m.text, CreatedAt = now.AddMinutes(-m.minsAgo) });
@@ -802,7 +803,8 @@ public static class DbSeeder
         var abgSummary = System.Text.Encoding.UTF8.GetBytes("NutriCare Lab Attachment\nPatient: Kiran Rao (UHID-20242)\nNote: Repeat lactate 1.4 mmol/L\n");
         var fatimaReport = System.Text.Encoding.UTF8.GetBytes("NutriCare Lab Report\nPatient: Fatima Sheikh (UHID-20247)\nTest: Complete Blood Count (CBC)\nResult: Hb 12.6 g/dL, WBC 6,900 /uL, Platelets 2.6 L/uL\nStatus: Reported\n");
 
-        db.LabTests.AddRange(
+        var seedLabTests = new List<LabTest>
+        {
             // P-001 (Lakshmi Devi): 3 different days (2 days ago, yesterday, today x2), OrderNo 1..4
             new LabTest
             {
@@ -831,6 +833,12 @@ public static class DbSeeder
                 Priority = LabTestPriority.High, OrderNo = 4, IsMandatory = false, SortOrder = 2, Status = LabTestStatus.Pending,
                 RequestedByDoctor = doc1, RequestedAtUtc = p1T4Order
             },
+            new LabTest
+            {
+                Patient = P["P-001"], TestName = "HbA1c", Instruction = "Fasting not required",
+                Priority = LabTestPriority.Low, OrderNo = 5, IsMandatory = true, SortOrder = 3, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = p1T4Order.AddMinutes(1)
+            },
             // P-002 (Kiran Rao): yesterday (2 files) + today (pending)
             new LabTest
             {
@@ -856,6 +864,31 @@ public static class DbSeeder
                 Priority = LabTestPriority.Low, OrderNo = 1, IsMandatory = false, SortOrder = 1, Status = LabTestStatus.Pending,
                 RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(25)
             },
+            // P-003 has 4 more tests ordered together, none uploaded yet (shows 0/5 in the nurse's Lab Records)
+            new LabTest
+            {
+                Patient = P["P-003"], TestName = "Fasting Blood Sugar", Instruction = "12 hour fasting sample",
+                Priority = LabTestPriority.High, OrderNo = 2, IsMandatory = true, SortOrder = 2, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(24)
+            },
+            new LabTest
+            {
+                Patient = P["P-003"], TestName = "HbA1c", Instruction = null,
+                Priority = LabTestPriority.Low, OrderNo = 3, IsMandatory = false, SortOrder = 3, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(23)
+            },
+            new LabTest
+            {
+                Patient = P["P-003"], TestName = "Thyroid Profile (T3, T4, TSH)", Instruction = "Morning sample preferred",
+                Priority = LabTestPriority.Low, OrderNo = 4, IsMandatory = false, SortOrder = 4, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(22)
+            },
+            new LabTest
+            {
+                Patient = P["P-003"], TestName = "Serum Creatinine", Instruction = "Renal function baseline",
+                Priority = LabTestPriority.High, OrderNo = 5, IsMandatory = true, SortOrder = 5, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(21)
+            },
             // P-007 (Fatima Sheikh): yesterday reported (empty Investigation today, visible in Lab Reports)
             new LabTest
             {
@@ -871,7 +904,16 @@ public static class DbSeeder
                 Priority = LabTestPriority.High, OrderNo = 1, IsMandatory = true, SortOrder = 1, Status = LabTestStatus.Pending,
                 RequestedByDoctor = doc2, RequestedAtUtc = TodayOrderTime(50)
             }
-        );
+        };
+
+        // readable unique order numbers: ORD-ddMMyy-<UHID digits>-<n-th order of that patient on that IST day>
+        foreach (var grp in seedLabTests.GroupBy(t => (t.Patient.Uhid, Day: t.RequestedAtUtc.AddHours(5.5).Date)))
+        {
+            var n = 0;
+            foreach (var t in grp.OrderBy(t => t.RequestedAtUtc).ThenBy(t => t.OrderNo))
+                t.OrderCode = OrderRules.LabOrderCode(t.Patient.Uhid, t.RequestedAtUtc, ++n);
+        }
+        db.LabTests.AddRange(seedLabTests);
 
         await db.SaveChangesAsync();
 

@@ -8,7 +8,7 @@ import { Chart, Food, Patient } from '../../core/models';
 import { PollService } from '../../core/poll.service';
 import { ChartPreviewComponent, chartToPreview } from '../../shared/chart-preview.component';
 import { IconComponent } from '../../shared/icon.component';
-import { ConfirmListComponent, needsNurse } from './confirm-list.component';
+import { ConfirmListComponent, isFreezed, needsNurse } from './confirm-list.component';
 import { StatusGuideComponent } from './status-guide.component';
 
 @Component({
@@ -47,7 +47,9 @@ import { StatusGuideComponent } from './status-guide.component';
           @if (chart() && foodsLoaded()) { <app-chart-preview [data]="preview()!" /> }
           @else { <p class="text-sm text-slate-400">Loading chart…</p> }
 
-          @if (raising()) {
+          @if (frozenView()) {
+            <p class="text-sm text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-4 py-3">This chart is frozen and has been sent to the kitchen.</p>
+          } @else if (raising()) {
             <div class="border border-emerald-200 bg-emerald-50/40 rounded-xl p-4 flex flex-col gap-3">
               <p class="text-sm font-semibold text-slate-800">Raise a query to the dietitian</p>
               <p class="text-xs text-slate-500">To: {{ chart()?.dietitianName ?? 'Dietitian' }}</p>
@@ -67,7 +69,7 @@ import { StatusGuideComponent } from './status-guide.component';
           @if (error()) { <p class="text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">{{ error() }}</p> }
         </div>
 
-        @if (!raising()) {
+        @if (!raising() && !frozenView()) {
           <div class="px-6 py-4 border-t border-slate-100 flex gap-3 justify-end shrink-0">
             @if (!isNpo()) { <button type="button" class="btn-outline" (click)="raising.set(true)">Raise query</button> }
             <button type="button" class="btn-primary" [disabled]="!agreed || busy()" (click)="confirm()">{{ isNpo() ? 'Acknowledge' : 'Confirm' }}</button>
@@ -96,9 +98,10 @@ export class ConfirmationComponent {
 
   list = computed(() => {
     const s = this.q().trim().toLowerCase();
-    return this.patients().filter(needsNurse).filter(p => !s || [p.name, p.uhid, p.ipNo].some(v => v.toLowerCase().includes(s)));
+    return this.patients().filter(p => needsNurse(p) || isFreezed(p)).filter(p => !s || [p.name, p.uhid, p.ipNo].some(v => v.toLowerCase().includes(s)));
   });
   isNpo = computed(() => this.active()?.order?.mode === 'Npo');
+  frozenView = computed(() => { const p = this.active(); return !!p && isFreezed(p); });
   preview = computed(() => { const c = this.chart(); return c ? chartToPreview(c, this.foods()) : null; });
 
   constructor() {

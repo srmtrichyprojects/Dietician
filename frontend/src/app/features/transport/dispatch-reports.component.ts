@@ -93,7 +93,7 @@ export class DispatchReportsComponent extends TransportBase {
     if (!text) return;
     if (!(await this.confirm.ask({ title: 'Send query?', message: 'Send this query to Kitchen?', confirmText: 'Send' }))) return;
     this.busy.set(true); this.queryError.set('');
-    this.api.createQuery({ patientId: null, wardId: null, toRole: 'Kitchen', text }).subscribe({
+    this.api.createQuery({ patientId: null, wardId: null, toRole: 'Kitchen', text, subject: `${this.slot()} dispatch query` }).subscribe({
       next: () => { this.busy.set(false); this.showQuery.set(false); this.say('Query sent to Kitchen'); },
       error: e => { this.busy.set(false); this.queryError.set(errMsg(e)); }
     });

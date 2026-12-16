@@ -41,36 +41,35 @@ import { SlotTabsComponent } from '../logistics/slot-tabs.component';
       <div class="overflow-x-auto overflow-y-hidden">
         <table class="w-full" style="min-width:980px">
           <thead><tr class="bg-slate-50 border-b border-slate-200">
-            <th class="th w-8"></th><th class="th">Food Item ID</th><th class="th">Food Item</th><th class="th">Quantity</th><th class="th">Patients</th><th class="th">Cooking Instructions</th>
+            <th class="th w-8"></th><th class="th">Food Item ID</th><th class="th">Food Item</th><th class="th">Quantity</th><th class="th">Cooking Instructions</th>
             <th class="th"><input type="checkbox" class="accent-emerald-600" aria-label="Select all" [checked]="allTicked()" [disabled]="isPrepared()" (change)="toggleAll($any($event.target).checked)" /></th>
           </tr></thead>
           <tbody class="divide-y divide-slate-100">
             @for (r of rows(); track r.key) {
-              <tr (click)="open.set(open() === r.key ? null : r.key)" class="hover:bg-slate-50 transition-colors cursor-pointer align-top">
+              <tr (click)="open.set(open() === r.key ? null : r.key)" class="hover:bg-slate-50 transition-colors cursor-pointer align-top" [class.bg-amber-50]="r.revised">
                 <td class="pl-4 py-3.5 text-slate-400"><span class="inline-flex transition-transform" [style.transform]="open() === r.key ? 'rotate(-90deg)' : 'rotate(180deg)'"><app-icon name="back" size="w-4 h-4" /></span></td>
                 <td class="px-4 py-3.5 font-mono text-xs text-slate-600 whitespace-nowrap">{{ r.id }}</td>
                 <td class="px-4 py-3.5 text-sm font-semibold text-slate-800">{{ r.item }} @if (r.revised) { <span class="chip bg-amber-50 text-amber-700 border-amber-200 ml-2">Revised</span> }</td>
-                <td class="px-4 py-3.5 text-sm font-semibold text-slate-800 tabular-nums whitespace-nowrap">{{ fmt(r.total) }} {{ r.unit }}</td>
-                <td class="px-4 py-3.5 text-sm text-slate-600">{{ r.patients }}</td>
-                <td class="px-4 py-3.5 text-sm text-slate-700 max-w-[360px]">{{ r.instruction }}</td>
+                <td class="px-4 py-3.5 text-sm font-semibold text-slate-800 tabular-nums whitespace-nowrap">{{ fmt(r.total) }}</td>
+                <td class="px-4 py-3.5 text-sm text-slate-700 max-w-[360px]">{{ r.instruction || '-' }}</td>
                 <td class="px-4 py-3.5" (click)="$event.stopPropagation()"><input type="checkbox" class="accent-emerald-600" [attr.aria-label]="'Prepared ' + r.item" [checked]="ticked(r.key)" [disabled]="isPrepared()" (change)="toggle(r.key)" /></td>
               </tr>
               @if (open() === r.key) {
                 <tr class="bg-emerald-50/30">
                   <td></td>
-                  <td colspan="6" class="px-4 py-3">
+                  <td colspan="5" class="px-4 py-3">
                     <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-2">Ward-wise quantity</p>
                     <table class="text-xs border border-slate-200 rounded-xl overflow-hidden bg-white">
-                      <thead class="bg-slate-50"><tr><th class="text-left px-4 py-2 font-semibold text-slate-500">Department</th><th class="text-left px-4 py-2 font-semibold text-slate-500">Ward</th><th class="text-left px-4 py-2 font-semibold text-slate-500">Patients</th><th class="text-left px-4 py-2 font-semibold text-slate-500">Quantity</th></tr></thead>
+                      <thead class="bg-slate-50"><tr><th class="text-left px-4 py-2 font-semibold text-slate-500">Department</th><th class="text-left px-4 py-2 font-semibold text-slate-500">Ward</th><th class="text-left px-4 py-2 font-semibold text-slate-500">Quantity</th></tr></thead>
                       <tbody class="divide-y divide-slate-100">
-                        @for (w of r.wards; track w.ward) { <tr><td class="px-4 py-2 text-slate-700">{{ w.dept }}</td><td class="px-4 py-2 text-slate-700">{{ w.ward }}</td><td class="px-4 py-2 text-slate-700">{{ w.patients }}</td><td class="px-4 py-2 font-semibold text-slate-800">{{ fmt(w.qty) }} {{ r.unit }}</td></tr> }
+                        @for (w of r.wards; track w.ward) { <tr><td class="px-4 py-2 text-slate-700">{{ w.dept }}</td><td class="px-4 py-2 text-slate-700">{{ w.ward }}</td><td class="px-4 py-2 font-semibold text-slate-800">{{ fmt(w.qty) }}</td></tr> }
                       </tbody>
                     </table>
                   </td>
                 </tr>
               }
             } @empty {
-              <tr><td colspan="7" class="py-12 text-center text-slate-400 text-sm">{{ q() ? 'No food items match your search.' : (loaded() ? 'No patients have a ' + slot() + ' meal prescribed today.' : 'Loading…') }}</td></tr>
+              <tr><td colspan="6" class="py-12 text-center text-slate-400 text-sm">{{ q() ? 'No food items match your search.' : (loaded() ? 'No patients have a ' + slot() + ' meal prescribed today.' : 'Loading…') }}</td></tr>
             }
           </tbody>
         </table>

@@ -2,7 +2,7 @@ import { Component, computed, input } from '@angular/core';
 import { Assessment, Chart, Food } from '../core/models';
 
 export interface PreviewRow { day?: number; meal: string; code: string; name: string; cost: string; qty: string; unit: string; cal: number; instruction: string; revised?: boolean; }
-export interface PreviewData { npo: boolean; modeLabel: string; subType: string; costCategory: string; a: Assessment; rows: PreviewRow[]; }
+export interface PreviewData { npo: boolean; modeLabel: string; subType: string; costCategory: string; a: Assessment; rows: PreviewRow[]; /** show only the fields that have a value (entered / changed) */ changedOnly?: boolean; /** hide the Qty and Unit columns */ hideQty?: boolean; }
 
 export const blankAssessment = (): Assessment => ({
   height: '', weight: '', bmiText: '—', ibwText: '—', diagnosis: '', history: [], historyRemarks: '', onMedication: '',
@@ -77,7 +77,7 @@ export function chartToPreview(c: Chart, foods: Food[]): PreviewData {
             }
             <table class="w-full text-xs">
               <thead class="bg-slate-50 border-b border-slate-200"><tr>
-                @for (h of heads; track h) { <th class="text-left px-3 py-2 font-semibold text-slate-500 whitespace-nowrap">{{ h }}</th> }
+                @for (h of heads(); track h) { <th class="text-left px-3 py-2 font-semibold text-slate-500 whitespace-nowrap">{{ h }}</th> }
               </tr></thead>
               <tbody class="divide-y divide-slate-100">
                 @for (r of dg.rows; track $index) {
@@ -86,8 +86,10 @@ export function chartToPreview(c: Chart, foods: Food[]): PreviewData {
                     <td class="px-3 py-2 text-slate-600">{{ r.code || '—' }}</td>
                     <td class="px-3 py-2 text-slate-900">{{ r.name }} @if (r.revised) { <span class="chip bg-amber-50 text-amber-700 border-amber-200 ml-1">Revised</span> }</td>
                     <td class="px-3 py-2 text-slate-600 whitespace-nowrap">{{ r.cost }}</td>
-                    <td class="px-3 py-2 text-slate-600">{{ r.qty || '—' }}</td>
-                    <td class="px-3 py-2 text-slate-600">{{ r.unit }}</td>
+                    @if (!d.hideQty) {
+                      <td class="px-3 py-2 text-slate-600">{{ r.qty || '—' }}</td>
+                      <td class="px-3 py-2 text-slate-600">{{ r.unit }}</td>
+                    }
                     <td class="px-3 py-2 font-semibold text-slate-700">{{ r.cal ? (kcalUnit() ? r.cal + ' kcal' : r.cal) : '—' }}</td>
                     <td class="px-3 py-2 text-slate-500">{{ r.instruction || '—' }}</td>
                   </tr>
@@ -116,7 +118,7 @@ export function chartToPreview(c: Chart, foods: Food[]): PreviewData {
 export class ChartPreviewComponent {
   data = input.required<PreviewData>();
   kcalUnit = input(false);
-  heads = ['Meal', 'Food Item ID', 'Food Item', 'Cost', 'Qty', 'Unit', 'kcal', 'Instructions'];
+  heads = computed(() => this.data().hideQty ? ['Meal', 'Food Item ID', 'Food Item', 'Cost', 'kcal', 'Instructions'] : ['Meal', 'Food Item ID', 'Food Item', 'Cost', 'Qty', 'Unit', 'kcal', 'Instructions']);
   totalKcal = computed(() => this.data().rows.reduce((s, r) => s + (Number(r.cal) || 0), 0));
   dayGroups = computed(() => {
     const map = new Map<number, { day: number; hasDay: boolean; rows: PreviewRow[]; kcal: number }>();
@@ -140,12 +142,16 @@ export class ChartPreviewComponent {
     if (d.npo) dietary.push(['NPO Remarks', a.npoRemarks || '—']);
     dietary.push(['Appetite', a.appetite || '—'], ['Appetite Change', a.appetiteChange || '—'],
       ['Fluid Restriction', a.fluidRestriction === 'Yes' ? `Yes – ${a.fluidLimit}` : (a.fluidRestriction || '—')]);
-    return [
+    const all: { title: string; rows: [string, string][] }[] = [
       { title: 'Anthropometric Assessment', rows: [['Height', a.height ? `${a.height} cm` : '—'], ['Weight', a.weight ? `${a.weight} kg` : '—'], ['BMI', a.bmiText || '—'], ['IBW', a.ibwText || '—']] },
       { title: 'Clinical Assessment', rows: [
         ['Primary Diagnosis', a.diagnosis || '—'], ['Medical History', join(a.history)], ['History Remarks', a.historyRemarks || '—'],
         ['On Medication', a.onMedication || '—'], ['GI Symptoms', join(a.giSymptoms)], ['Functional Status', a.functional || '—'], ['Functional Notes', a.functionalNotes || '—']] },
       { title: 'Dietary Assessment', rows: dietary }
     ];
+    if (!d.changedOnly) return all;
+    // preview of today's entries: no doctor-supplied rows, and only fields that carry a value
+    const doctorRows = new Set(['Feeding Mode', 'Sub-type', 'Cost Category']);
+    return all.map(g => ({ title: g.title, rows: g.rows.filter(r => !doctorRows.has(r[0]) && r[1] !== '—') as [string, string][] })).filter(g => g.rows.length > 0);
   });
 }

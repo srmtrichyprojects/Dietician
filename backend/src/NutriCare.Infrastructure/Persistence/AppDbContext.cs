@@ -32,6 +32,7 @@ public class AppDbContext : DbContext, IAppDbContext
     public DbSet<QueryMessage> QueryMessages => Set<QueryMessage>();
     public DbSet<LabTest> LabTests => Set<LabTest>();
     public DbSet<LabTestReportFile> LabTestReportFiles => Set<LabTestReportFile>();
+    public DbSet<LabTestView> LabTestViews => Set<LabTestView>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -246,6 +247,7 @@ public class AppDbContext : DbContext, IAppDbContext
             e.Property(x => x.ToRole).HasConversion<string>().HasMaxLength(20);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
             e.Property(x => x.Text).HasMaxLength(2000);
+            e.Property(x => x.Subject).HasMaxLength(100);
             e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Ward).WithMany().HasForeignKey(x => x.WardId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.CreatedBy).WithMany().HasForeignKey(x => x.CreatedById).OnDelete(DeleteBehavior.Restrict);
@@ -275,6 +277,16 @@ public class AppDbContext : DbContext, IAppDbContext
             e.HasOne(x => x.ReportedByUser).WithMany().HasForeignKey(x => x.ReportedByUserId).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(x => new { x.PatientId, x.Priority, x.SortOrder });
             e.HasIndex(x => new { x.PatientId, x.OrderNo }).IsUnique();
+            e.Property(x => x.OrderCode).HasMaxLength(40).IsRequired();
+            e.HasIndex(x => x.OrderCode).IsUnique();
+        });
+
+        b.Entity<LabTestView>(e =>
+        {
+            e.ToTable("lab_test_views");
+            e.HasOne(x => x.LabTest).WithMany().HasForeignKey(x => x.LabTestId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.LabTestId, x.UserId }).IsUnique();
         });
 
         b.Entity<LabTestReportFile>(e =>

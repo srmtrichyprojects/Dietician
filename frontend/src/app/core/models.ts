@@ -14,7 +14,7 @@ export interface LoginResponse { token: string; expiresAtUtc: string; user: User
 
 export interface MealStatus {
   day: number; slot: string; food: string; stage: string; delivered: boolean; response: string | null; reason: string | null;
-  /** when the meal was sent to the kitchen / until when the dietitian can still edit it (10 minutes later) */
+  /** when the meal was sent to the kitchen / when its serving time starts (the dietitian can edit it until then) */
   sentToKitchenAtUtc?: string | null; lockedAtUtc?: string | null;
 }
 export interface FoodStatus {
@@ -51,6 +51,7 @@ export interface QueryItem {
   status: 'Pending' | 'Resolved';
   awaitingMe: boolean; lastAtUtc: string; messages: number;
   resolvedByName?: string | null; resolvedAtUtc?: string | null;
+  subject?: string | null; canResolve?: boolean;
 }
 export interface QueryMessage { id: number; senderName: string; senderRole: Role; text: string; sentAtUtc: string; mine: boolean; }
 export interface QueryDetail { query: QueryItem; messages: QueryMessage[]; }
@@ -121,8 +122,10 @@ export interface ProductionLine {
   mealId: number; orderId: number; patientId: number; slot: string; ward: string; wardId: number; department: string;
   stage: 'Pending' | 'Prepared' | 'Dispatched' | 'Delivered' | 'Received'; foodCode: string; foodName: string; quantity: number; unit: string;
   instruction: string; preparedAtUtc: string | null; dispatchedAtUtc: string | null; deliveredAtUtc: string | null; receivedAtUtc: string | null; receivedBy: string | null;
-  dispatchReportId: number | null; dispatchAcknowledged: boolean; acknowledgedByName: string | null; acknowledgedAtUtc: string | null; isRevised?: boolean;
+  dispatchReportId: number | null; dispatchAcknowledged: boolean; acknowledgedByName: string | null; acknowledgedAtUtc: string | null; isRevised?: boolean; itemRevised?: boolean;
 }
+export interface KitchenHistoryFood { foodCode: string; foodName: string; quantity: number; unit: string; instruction: string; }
+export interface KitchenHistoryRow { date: string; slot: string; sentToTransportAtUtc: string | null; acknowledgedAtUtc: string | null; acknowledgedByName: string | null; foods: KitchenHistoryFood[]; }
 export interface BatchWard { department: string; ward: string; patients: number; deliveredAtUtc: string | null; receivedAtUtc: string | null; receivedBy: string | null; }
 export interface Batch { date: string; slot: string; patients: number; preparedAtUtc: string | null; dispatchedAtUtc: string | null; wards: BatchWard[]; }
 
@@ -135,6 +138,10 @@ export interface LabTest {
   priority: LabTestPriority; orderNo: number; isMandatory: boolean; sortOrder: number; status: LabTestStatus;
   requestedByDoctorName: string; requestedAtUtc: string; reportedAtUtc: string | null;
   reportFiles: LabTestReportFile[];
+  /** readable unique order number, e.g. ORD-161226-20243-01 */
+  orderCode: string;
+  /** dietitian only: reported test not opened yet (red "New" badge) */
+  isNew?: boolean;
 }
 export interface CreateLabTestItem { testName: string; instruction: string | null; priority: LabTestPriority; isMandatory: boolean; sortOrder: number; }
 

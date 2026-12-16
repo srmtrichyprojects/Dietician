@@ -73,6 +73,25 @@ public class HistoryController : ControllerBase
         => await _svc.ListAsync(search, from, to, ct);
 
     [HttpGet("{orderId:int}")] public async Task<PatientRecordDto> Record(int orderId, CancellationToken ct) => await _svc.RecordAsync(orderId, ct);
+
+    /// <summary>The whole (filtered) history table as Excel; each patient name links to that patient's own sheet.</summary>
+    [HttpGet("export.xlsx")]
+    public async Task<IActionResult> Export([FromQuery] string? search, [FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken ct)
+    {
+        var rows = await _svc.ListAsync(search, from, to, ct);
+        var records = new List<PatientRecordDto>();
+        foreach (var r in rows) records.Add(await _svc.RecordAsync(r.OrderId, ct));
+        return File(NutriCare.Api.HistoryExport.Workbook(rows, records),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"History_{DateTime.UtcNow.AddHours(5.5):yyyyMMdd}.xlsx");
+    }
+
+    /// <summary>One patient's record (details + history rows) as PDF.</summary>
+    [HttpGet("{orderId:int}/record.pdf")]
+    public async Task<IActionResult> RecordPdf(int orderId, CancellationToken ct)
+    {
+        var rec = await _svc.RecordAsync(orderId, ct);
+        return File(NutriCare.Api.HistoryExport.RecordPdf(rec), "application/pdf", $"{rec.Uhid}_record.pdf");
+    }
 }
 
 [ApiController, Authorize(Roles = nameof(UserRole.Doctor) + "," + nameof(UserRole.Dietitian) + "," + nameof(UserRole.Nurse) + "," + nameof(UserRole.Kitchen) + "," + nameof(UserRole.Transport) + "," + nameof(UserRole.Admin))]
@@ -121,6 +140,17 @@ public class LabTestsController : ControllerBase
         }
         return await _svc.UploadReportsAsync(labTestId, items, ct);
     }
+
+    [HttpGet("patient/{patientId:int}/files.zip"), Authorize(Roles = nameof(UserRole.Nurse) + "," + nameof(UserRole.Dietitian))]
+    public async Task<IActionResult> DownloadAllZip(int patientId, CancellationToken ct)
+    {
+        var f = await _svc.DownloadAllReportsZipAsync(patientId, ct);
+        return File(f.Content, f.ContentType, f.FileName);
+    }
+
+    /// <summary>The dietitian opened the lab records of a patient: clears the red "New" badge.</summary>
+    [HttpPost("patient/{patientId:int}/seen"), Authorize(Roles = nameof(UserRole.Dietitian))]
+    public async Task<IActionResult> MarkSeen(int patientId, CancellationToken ct) { await _svc.MarkSeenAsync(patientId, ct); return NoContent(); }
 
     [HttpGet("reports/{fileId:int}/download"), Authorize(Roles = nameof(UserRole.Doctor) + "," + nameof(UserRole.Nurse) + "," + nameof(UserRole.Dietitian))]
     public async Task<IActionResult> DownloadReport(int fileId, CancellationToken ct)

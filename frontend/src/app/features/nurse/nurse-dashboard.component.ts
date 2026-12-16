@@ -5,7 +5,7 @@ import { AuthService } from '../../core/auth.service';
 import { Patient } from '../../core/models';
 import { PollService } from '../../core/poll.service';
 import { todayLong } from '../../core/util';
-import { ConfirmListComponent, needsNurse } from './confirm-list.component';
+import { ConfirmListComponent, isFreezed, needsNurse } from './confirm-list.component';
 import { StatusGuideComponent } from './status-guide.component';
 
 @Component({
@@ -17,7 +17,7 @@ import { StatusGuideComponent } from './status-guide.component';
       <h1 class="text-2xl font-bold text-slate-900">Dashboard</h1>
       <p class="text-sm text-slate-500 mt-0.5">{{ today }}</p>
     </div>
-    <div class="grid grid-cols-2 gap-4">
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
       <div class="rounded-2xl p-6 border bg-emerald-50 border-emerald-100">
         <p class="text-sm font-medium text-emerald-700">No. of patients</p>
         <p class="text-4xl font-bold text-slate-900 mt-2">{{ patients().length }}</p>
@@ -27,6 +27,11 @@ import { StatusGuideComponent } from './status-guide.component';
         <p class="text-sm font-medium text-amber-700">Yet to confirm</p>
         <p class="text-4xl font-bold text-slate-900 mt-2">{{ waiting().length }}</p>
         <p class="text-xs text-amber-700 mt-1">waiting for patient confirmation / NPO acknowledgement</p>
+      </div>
+      <div class="rounded-2xl p-6 border bg-sky-50 border-sky-100">
+        <p class="text-sm font-medium text-sky-700">Freezed</p>
+        <p class="text-4xl font-bold text-slate-900 mt-2">{{ freezed().length }}</p>
+        <p class="text-xs text-sky-700 mt-1">today's chart frozen and sent to the kitchen</p>
       </div>
     </div>
     <app-status-guide />
@@ -48,6 +53,7 @@ export class NurseDashboardComponent {
   today = todayLong();
   patients = signal<Patient[]>([]);
   waiting = computed(() => this.patients().filter(needsNurse));
+  freezed = computed(() => this.patients().filter(isFreezed));
   wardsText = computed(() => this.auth.user()?.wards.map(w => w.name).join(', ') || 'your wards');
 
   constructor() { effect(() => { this.poll.tick(); untracked(() => this.api.patients().subscribe(p => this.patients.set(p))); }); }

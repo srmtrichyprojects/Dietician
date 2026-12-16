@@ -36,17 +36,14 @@ import { WardReportComponent } from '../logistics/ward-report.component';
           @if (hasRevised()) {
             <span class="chip bg-amber-50 text-amber-700 border-amber-200">Revised</span>
           }
-          @if (isDispatched()) {
-            <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Sent to Transport {{ sentAt() ? time(sentAt()!) : '' }}</span>
-          }
           @if (dispatchedLines(slot()).length > 0) {
             @if (acknowledged(slot())) {
-              <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Acknowledged by {{ ackByName(slot()) }} · {{ ackAt(slot()) ? time(ackAt(slot())!) : '' }}</span>
+              <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Acknowledged by Transport team</span>
             } @else {
               <span class="chip bg-amber-50 text-amber-700 border-amber-200">Awaiting acknowledgement</span>
             }
           }
-          <button type="button" class="btn-primary" [disabled]="!isPrepared() || isDispatched() || busy()" (click)="confirm.set(true)">Send to Transport</button>
+          <button type="button" class="btn-primary" [disabled]="!isPrepared() || isDispatched() || busy()" (click)="confirm.set(true)">{{ isDispatched() ? 'Sent to transport' : 'Send to Transport' }}</button>
         </div>
       </div>
       @if (error()) { <p class="px-6 py-2 text-sm text-red-600">{{ error() }}</p> }
@@ -113,7 +110,7 @@ export class DispatchComponent extends LogisticsBase {
     base: `dispatch-${this.slot().toLowerCase().replace(/\s+/g, '-')}-${new Date().toISOString().slice(0, 10)}`
   });
   private status = (w: WardReport) => w.deliveredAtUtc ? `Delivered ${this.time(w.deliveredAtUtc)}` : 'Not delivered';
-  private items = (w: WardReport) => w.items.map(i => `${i.item} × ${this.fmt(i.qty)} ${i.unit}`).join('\n');
+  private items = (w: WardReport) => w.items.map(i => `${i.item} × ${this.fmt(i.qty)}`).join('\n');
   private ids = (w: WardReport) => w.items.map(i => i.id).join('\n');
 
   pdf() {

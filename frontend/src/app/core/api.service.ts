@@ -42,8 +42,9 @@ export class ApiService {
   setPlanningMode(orderId: number, planningMode: M.PlanningMode) {
     return this.http.post(this.u(`workflow/orders/${orderId}/planning-mode`), { planningMode });
   }
-  saveDay(orderId: number, dayNumber: number, items: M.PlanItemInput[]) {
-    return this.http.post(this.u(`workflow/orders/${orderId}/day`), { dayNumber, items });
+  /** send=false saves a Full-course day as a draft (nothing goes to the nurse / kitchen). */
+  saveDay(orderId: number, dayNumber: number, items: M.PlanItemInput[], send = true) {
+    return this.http.post(this.u(`workflow/orders/${orderId}/day`), { dayNumber, items, send });
   }
   revisePlan(orderId: number, items: M.PlanItemInput[], assessmentJson?: string) {
     return this.http.post(this.u(`workflow/orders/${orderId}/revise`), { items, assessmentJson: assessmentJson ?? null });
@@ -79,7 +80,7 @@ export class ApiService {
   // queries
   queries() { return this.http.get<M.QueryItem[]>(this.u('queries')); }
   query(id: number) { return this.http.get<M.QueryDetail>(this.u(`queries/${id}`)); }
-  createQuery(body: { patientId?: number | null; wardId?: number | null; toRole: M.Role; text: string }) { return this.http.post<M.QueryDetail>(this.u('queries'), body); }
+  createQuery(body: { patientId?: number | null; wardId?: number | null; toRole: M.Role; text: string; subject: string }) { return this.http.post<M.QueryDetail>(this.u('queries'), body); }
   replyQuery(id: number, text: string) { return this.http.post<M.QueryDetail>(this.u(`queries/${id}/reply`), { text }); }
   resolveQuery(id: number) { return this.http.post<M.QueryDetail>(this.u(`queries/${id}/resolve`), {}); }
 
@@ -115,6 +116,23 @@ export class ApiService {
   downloadLabReportsZip(patientId: number) {
     return this.http.get(this.u(`doctor/patients/${patientId}/lab-reports/files.zip`), { responseType: 'blob' });
   }
+  /** Nurse / Dietitian: every uploaded report of one patient as a ZIP. */
+  downloadPatientLabZip(patientId: number) {
+    return this.http.get(this.u(`lab-tests/patient/${patientId}/files.zip`), { responseType: 'blob' });
+  }
+  /** Dietitian opened the lab records: clears the red New badge. */
+  markLabSeen(patientId: number) { return this.http.post<void>(this.u(`lab-tests/patient/${patientId}/seen`), {}); }
+  // kitchen history (foods prepared per date + meal session)
+  kitchenHistory(from?: string, to?: string) {
+    let p = new HttpParams(); if (from) p = p.set('from', from); if (to) p = p.set('to', to);
+    return this.http.get<M.KitchenHistoryRow[]>(this.u('workflow/kitchen-history'), { params: p });
+  }
+  // history downloads
+  historyExcel(search?: string, from?: string, to?: string) {
+    let p = new HttpParams(); if (search) p = p.set('search', search); if (from) p = p.set('from', from); if (to) p = p.set('to', to);
+    return this.http.get(this.u('history/export.xlsx'), { params: p, responseType: 'blob' });
+  }
+  recordPdf(orderId: number) { return this.http.get(this.u(`history/${orderId}/record.pdf`), { responseType: 'blob' }); }
 
   // admin
   adminDashboard() { return this.http.get<M.AdminDashboard>(this.u('admin/dashboard')); }

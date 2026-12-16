@@ -46,7 +46,7 @@ const TEAM_NAMES: Record<string, string> = {
     <div class="hidden md:block card overflow-x-auto overflow-y-hidden">
       <table class="w-full">
         <thead><tr class="bg-slate-50 border-b border-slate-200">
-          <th class="th">UHID/Name</th><th class="th">IP No</th><th class="th">Department / Ward</th><th class="th">Query</th><th class="th">Last message by</th><th class="th">Time</th><th class="th">Status</th>
+          <th class="th">UHID/Name</th><th class="th">IP No</th><th class="th">Department / Ward</th><th class="th">Subject</th><th class="th">Last message by</th><th class="th">Time</th><th class="th">Status</th>
         </tr></thead>
         <tbody class="divide-y divide-slate-100">
           @for (q of rows(); track q.id) {
@@ -54,19 +54,18 @@ const TEAM_NAMES: Record<string, string> = {
               <td class="px-4 py-3.5 whitespace-nowrap"><p class="text-sm font-semibold text-slate-800">{{ q.patientName }}</p>@if (q.uhid) { <p class="text-xs text-slate-400 font-mono">{{ q.uhid }}</p> }</td>
               <td class="px-4 py-3.5 text-xs font-mono text-emerald-700 font-semibold whitespace-nowrap">{{ q.ipNo || '—' }}</td>
               <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ q.ward ? q.department + ' · ' + q.ward : '—' }}</td>
-              <td class="px-4 py-3.5 max-w-xs"><p class="text-sm text-slate-700 leading-relaxed line-clamp-2">{{ q.text }}</p>@if (q.messages > 2) { <p class="text-[11px] text-slate-400 mt-0.5">{{ q.messages }} messages</p> }</td>
+              <td class="px-4 py-3.5 max-w-xs"><p class="text-sm font-medium text-slate-700 leading-relaxed line-clamp-2">{{ subjectOf(q) }}</p>@if (q.messages > 2) { <p class="text-[11px] text-slate-400 mt-0.5">{{ q.messages }} messages</p> }</td>
               <td class="px-4 py-3.5 text-sm text-slate-700 whitespace-nowrap">{{ q.lastFromName }}</td>
               <td class="px-4 py-3.5 text-xs text-slate-400 whitespace-nowrap">{{ when(q.lastAtUtc) }}</td>
               <td class="px-4 py-3.5 whitespace-nowrap">
                 @if (q.status === 'Resolved') {
                   <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Resolved</span>
                 } @else {
-                  <div class="flex flex-col items-start gap-1.5">
+                  @if (q.awaitingMe) {
+                    <button type="button" class="btn-primary py-1 px-3 text-xs" (click)="$event.stopPropagation(); respond(q)">Respond</button>
+                  } @else {
                     <span class="chip bg-amber-50 text-amber-700 border-amber-200">Pending</span>
-                    @if (q.awaitingMe) {
-                      <button type="button" class="btn-primary py-1 px-3 text-xs" (click)="$event.stopPropagation(); respond(q)">Respond</button>
-                    }
-                  </div>
+                  }
                 }
               </td>
             </tr>
@@ -90,16 +89,15 @@ const TEAM_NAMES: Record<string, string> = {
             @if (q.status === 'Resolved') {
               <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Resolved</span>
             } @else {
-              <div class="flex flex-col items-end gap-1.5">
+              @if (q.awaitingMe) {
+                <button type="button" class="btn-primary py-1 px-3 text-xs" (click)="$event.stopPropagation(); respond(q)">Respond</button>
+              } @else {
                 <span class="chip bg-amber-50 text-amber-700 border-amber-200">Pending</span>
-                @if (q.awaitingMe) {
-                  <button type="button" class="btn-primary py-1 px-3 text-xs" (click)="$event.stopPropagation(); respond(q)">Respond</button>
-                }
-              </div>
+              }
             }
           </div>
           @if (q.ward) { <p class="text-xs text-slate-500">{{ q.department }} · {{ q.ward }}</p> }
-          <p class="text-sm text-slate-700 line-clamp-2">{{ q.text }}</p>
+          <p class="text-sm font-medium text-slate-700 line-clamp-2">{{ subjectOf(q) }}</p>
           <p class="text-xs text-slate-400">{{ q.lastFromName }} · {{ when(q.lastAtUtc) }}</p>
         </div>
       } @empty {
@@ -136,6 +134,10 @@ const TEAM_NAMES: Record<string, string> = {
               </select></label>
           </div>
         }
+        <label class="flex flex-col gap-1.5">
+          <span class="text-xs font-semibold text-slate-500">Subject</span>
+          <input class="input" name="subject" maxlength="100" [(ngModel)]="subject" placeholder="Short subject (shown in the table)" />
+        </label>
         <label class="flex flex-col gap-1.5">
           <span class="text-xs font-semibold text-slate-500">Query</span>
           <textarea class="input resize-none" rows="4" name="text" [(ngModel)]="text" placeholder="Write your query…"></textarea>
@@ -179,6 +181,7 @@ export class QueriesComponent {
   dept = signal('');
   wardId = signal<number | null>(null);
   text = '';
+  subject = '';
   sending = signal(false);
   error = signal('');
 
@@ -211,7 +214,8 @@ export class QueriesComponent {
     return [...list.filter(q => q.status === 'Pending'), ...list.filter(q => q.status !== 'Pending')];
   });
   pendingOf = (t: Role) => this.all().filter(q => q.peerRole === t && q.awaitingMe).length;
-  canSend = () => !!this.text.trim() && (this.kind() === 'text' || (this.kind() === 'ward' ? !!this.wardId() : !!this.patientId()));
+  subjectOf = (q: QueryItem) => (q.subject && q.subject.trim()) || (q.text.length > 60 ? q.text.slice(0, 57) + '...' : q.text);
+  canSend = () => !!this.subject.trim() && !!this.text.trim() && (this.kind() === 'text' || (this.kind() === 'ward' ? !!this.wardId() : !!this.patientId()));
 
   constructor() {
     effect(() => { const first = this.tabs()[0]; untracked(() => this.tab.set(first)); });
@@ -222,7 +226,7 @@ export class QueriesComponent {
   respond(q: QueryItem) { void this.router.navigate([this.base() + '/queries', q.id], { queryParams: { focus: '1' } }); }
 
   openNew() {
-    this.text = ''; this.error.set(''); this.patientId.set(null); this.dept.set(''); this.wardId.set(null); this.newOpen.set(true);
+    this.text = ''; this.subject = ''; this.error.set(''); this.patientId.set(null); this.dept.set(''); this.wardId.set(null); this.newOpen.set(true);
     if (this.kind() === 'ward') {
       if (this.wards().length === 0) this.api.lookups().subscribe(l => {
         const mine = this.role() === 'Nurse' ? (this.auth.user()?.wards ?? []).map(w => w.id) : null;
@@ -236,7 +240,7 @@ export class QueriesComponent {
     if (!this.canSend() || this.sending()) return;
     const k = this.kind();
     this.sending.set(true); this.error.set('');
-    this.api.createQuery({ patientId: k === 'patient' ? this.patientId() : null, wardId: k === 'ward' ? this.wardId() : null, toRole: to, text: this.text }).subscribe({
+    this.api.createQuery({ patientId: k === 'patient' ? this.patientId() : null, wardId: k === 'ward' ? this.wardId() : null, toRole: to, text: this.text, subject: this.subject.trim() }).subscribe({
       next: () => { this.sending.set(false); this.newOpen.set(false); this.tab.set(to); this.poll.refreshNow(); this.api.queries().subscribe(q => this.all.set(q)); },
       error: e => { this.sending.set(false); this.error.set(errMsg(e)); }
     });

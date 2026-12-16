@@ -71,6 +71,9 @@ public class WorkflowController : ControllerBase
     [HttpGet("batches"), Authorize(Roles = nameof(UserRole.Kitchen) + "," + nameof(UserRole.Transport))]
     public async Task<List<BatchDto>> Batches([FromQuery] string kind, [FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken ct) => await _svc.BatchesAsync(kind, from, to, ct);
 
+    [HttpGet("kitchen-history"), Authorize(Roles = nameof(UserRole.Kitchen))]
+    public async Task<List<KitchenHistoryRowDto>> KitchenHistory([FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken ct) => await _svc.KitchenHistoryAsync(from, to, ct);
+
     // Kitchen
     [HttpPost("meals/prepare"), Authorize(Roles = nameof(UserRole.Kitchen))]
     public async Task<IActionResult> Prepare(MealIds req, CancellationToken ct) { await _svc.PrepareAsync(req.Ids, ct); return NoContent(); }

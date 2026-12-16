@@ -10,7 +10,8 @@ public record PlanItemInput(MealSlot Slot, int? FoodItemId, string FoodName, dec
 /// <summary>SendToNurse=false saves a draft only (Oral / NPO stay Pending). Parenteral / Enteral have no nurse step: saving prescribes the chart.</summary>
 public record SavePlanRequest(int OrderId, List<PlanItemInput> Items, string? AssessmentJson, bool SendToNurse = true, PlanningMode? PlanningMode = null);
 public record SetPlanningModeRequest(PlanningMode PlanningMode);
-public record SaveDayRequest(int DayNumber, List<PlanItemInput> Items);
+/// <summary>Send=false saves the day as a draft (Full course only, nothing reaches the nurse / kitchen); Send=true sends that day.</summary>
+public record SaveDayRequest(int DayNumber, List<PlanItemInput> Items, bool Send = true);
 public record RevisePlanRequest(List<PlanItemInput> Items, string? AssessmentJson = null);
 public record ConfirmRequest(int OrderId, bool Accept, string? Reason = null);
 public record ConsumptionRequest(int MealId, ConsumptionResponse Response, string? Reason);
@@ -30,7 +31,10 @@ public record ProductionLineDto(
     int MealId, int OrderId, int PatientId, string Slot, string Ward, int WardId, string Department, string Stage,
     string FoodCode, string FoodName, decimal Quantity, string Unit, string Instruction,
     DateTime? PreparedAtUtc, DateTime? DispatchedAtUtc, DateTime? DeliveredAtUtc, DateTime? ReceivedAtUtc, string? ReceivedBy,
-    int? DispatchReportId, bool DispatchAcknowledged, string? AcknowledgedByName, DateTime? AcknowledgedAtUtc, bool IsRevised);
+    int? DispatchReportId, bool DispatchAcknowledged, string? AcknowledgedByName, DateTime? AcknowledgedAtUtc, bool IsRevised, bool ItemRevised = false);
+
+public record KitchenHistoryFoodDto(string FoodCode, string FoodName, decimal Quantity, string Unit, string Instruction);
+public record KitchenHistoryRowDto(DateOnly Date, string Slot, DateTime? SentToTransportAtUtc, DateTime? AcknowledgedAtUtc, string? AcknowledgedByName, List<KitchenHistoryFoodDto> Foods);
 
 public record BatchWardDto(string Department, string Ward, int Patients, DateTime? DeliveredAtUtc, DateTime? ReceivedAtUtc, string? ReceivedBy);
 public record BatchDto(DateOnly Date, string Slot, int Patients, DateTime? PreparedAtUtc, DateTime? DispatchedAtUtc, List<BatchWardDto> Wards);
@@ -61,6 +65,7 @@ public interface IWorkflowService
     Task<List<MealRowDto>> MealsAsync(string? stage, CancellationToken ct);        // Kitchen / Transport / Nurse boards (today's meals)
     Task<List<ProductionLineDto>> ProductionAsync(CancellationToken ct);           // Kitchen / Transport: today's food items per meal
     Task<List<BatchDto>> BatchesAsync(string kind, DateOnly? from, DateOnly? to, CancellationToken ct); // Kitchen / Transport history
+    Task<List<KitchenHistoryRowDto>> KitchenHistoryAsync(DateOnly? from, DateOnly? to, CancellationToken ct); // Kitchen history: foods prepared per date + meal session
     Task PrepareAsync(List<int> mealIds, CancellationToken ct);                    // Kitchen
     Task<int> DispatchAsync(DispatchRequest req, CancellationToken ct);            // Kitchen: dispatch report per ward
     Task AcknowledgeDispatchAsync(AcknowledgeDispatchRequest req, CancellationToken ct); // Transport: acknowledge receipt
@@ -119,20 +124,10 @@ public class WorkflowService : IWorkflowService
     private static void ValidateRequiredDays(DietOrder o, ICollection<MealPlanItem> items)
     {
         if (o.Mode == FeedingMode.Npo) return;
-        var maxDay = Math.Max(1, o.Days);
-        if (o.PlanningMode == PlanningMode.FullDuration)
-        {
-            var present = items.Select(i => i.DayNumber).ToHashSet();
-            var missing = Enumerable.Range(1, maxDay).Where(d => !present.Contains(d)).ToList();
-            if (missing.Count > 0)
-                throw new AppException($"All days must have meals in Full duration mode. Empty days: {string.Join(", ", missing.Select(d => $"Day {d}"))}.");
-        }
-        else
-        {
-            var reqDay = OrderRules.CurrentDayNumber(o, OrderRules.Today()) ?? 1;
-            if (!items.Any(i => i.DayNumber == reqDay))
-                throw new AppException($"Add at least one meal item for Day {reqDay}.");
-        }
+        // Both planning modes only send today's day; the other days of a Full course can stay drafts.
+        var reqDay = OrderRules.CurrentDayNumber(o, OrderRules.Today()) ?? 1;
+        if (!items.Any(i => i.DayNumber == reqDay))
+            throw new AppException($"Add at least one meal item for Day {reqDay}.");
     }
 
     private async Task AddPlanItemsAsync(DietOrder o, List<PlanItemInput> inputs, Dictionary<int, MealPlanItem> oldSnapshots, CancellationToken ct)
@@ -243,13 +238,35 @@ public class WorkflowService : IWorkflowService
     private static string LockedSlotError(int day, MealSlot slot, MealTracking? meal) =>
         meal != null && meal.Stage >= MealStage.Dispatched
             ? $"Day {day} {Labels.Slot(slot)} is already dispatched and cannot be modified."
-            : $"Day {day} {Labels.Slot(slot)} was sent to the kitchen more than {OrderRules.EditWindowMinutes} minutes ago. Editing is locked.";
+            : $"Day {day} {Labels.Slot(slot)} serving time has started ({OrderRules.SlotStart(slot):hh\\:mm}). Editing is locked.";
+
+    private static string ItemSig(MealPlanItem i) =>
+        $"{i.FoodItemId?.ToString() ?? ""}|{i.FoodName.Trim()}|{i.Quantity:0.##}|{i.Unit.Trim()}|{(i.Instruction ?? "").Trim()}";
+
+    /// <summary>After editable slots were rebuilt: an item is "revised" when its slot changed and the item is new / different,
+    /// or when it was already flagged and is unchanged. Items of locked slots are never rebuilt, so they keep their flag.</summary>
+    private static void ApplyRevisedFlags(List<MealPlanItem> oldItems, List<MealPlanItem> newItems, HashSet<(int Day, MealSlot Slot)> changedSlots)
+    {
+        var oldSigs = oldItems.GroupBy(i => (i.DayNumber, i.Slot)).ToDictionary(g => g.Key, g => g.Select(ItemSig).ToHashSet());
+        var flagged = oldItems.Where(i => i.IsRevisedItem).Select(i => (i.DayNumber, i.Slot, ItemSig(i))).ToHashSet();
+        foreach (var n in newItems)
+        {
+            var key = (n.DayNumber, n.Slot);
+            var sig = ItemSig(n);
+            var wasFlagged = flagged.Contains((n.DayNumber, n.Slot, sig));
+            var isNew = changedSlots.Contains(key) && (!oldSigs.TryGetValue(key, out var set) || !set.Contains(sig));
+            n.IsRevisedItem = wasFlagged || isNew;
+        }
+    }
 
     public async Task SaveDayAsync(int orderId, SaveDayRequest req, CancellationToken ct)
     {
         var o = await OrderAsync(orderId, ct);
-        if (!o.Frozen || o.PlanningMode != PlanningMode.DayByDay || o.Mode == FeedingMode.Npo)
-            throw new AppException("Saving an individual day is available only for frozen Day by day charts.");
+        if (!o.Frozen || o.Mode == FeedingMode.Npo)
+            throw new AppException("Saving an individual day is available only after the chart is frozen.");
+        var isFullCourse = o.PlanningMode == PlanningMode.FullDuration;
+        if (!isFullCourse && !req.Send)
+            throw new AppException("Drafts for later days are available only in Full course.");
 
         var maxDay = Math.Max(1, o.Days);
         if (req.DayNumber < 1 || req.DayNumber > maxDay)
@@ -259,13 +276,30 @@ public class WorkflowService : IWorkflowService
         var currentDay = OrderRules.CurrentDayNumber(o, OrderRules.Today());
         if (currentDay == null || req.DayNumber < currentDay.Value)
             throw new AppException("Past days cannot be edited after the chart is frozen.");
-        if (req.Items == null || req.Items.Count == 0)
-            throw new AppException($"Add at least one meal item for Day {req.DayNumber}.");
-        if (req.Items.Any(i => i.Quantity <= 0))
+        if (req.Items != null && req.Items.Any(i => i.Quantity <= 0))
             throw new AppException("Every menu item needs a quantity greater than 0.");
 
+        if (isFullCourse && !req.Send)
+        {
+            // draft for a later day of a Full course: stored on the chart only, nothing goes to the nurse or kitchen
+            if (OrderRules.DayReleased(o, req.DayNumber))
+                throw new AppException($"Day {req.DayNumber} was already sent. Use Revise to change it.");
+            var draftSnapshots = o.PlanItems.Where(x => x.FoodItemId.HasValue).GroupBy(x => x.FoodItemId!.Value).ToDictionary(g => g.Key, g => g.First());
+            var draftOld = o.PlanItems.Where(i => i.DayNumber == req.DayNumber).ToList();
+            _db.MealPlanItems.RemoveRange(draftOld);
+            foreach (var it in draftOld) o.PlanItems.Remove(it);
+            await AddPlanItemsAsync(o, (req.Items ?? new()).Select(i => i with { DayNumber = req.DayNumber }).ToList(), draftSnapshots, ct);
+            await _audit.LogAsync("DayDraftSaved", $"{o.Patient.Uhid}: Day {req.DayNumber}", o.PatientId, o.Patient.Uhid, ct: ct);
+            await _db.SaveChangesAsync(ct);
+            return;
+        }
+        if (isFullCourse && req.DayNumber != currentDay.Value)
+            throw new AppException("Only today's day can be sent to the nurse. Save the other days as drafts.");
+        if (req.Items == null || req.Items.Count == 0)
+            throw new AppException($"Add at least one meal item for Day {req.DayNumber}.");
+
         // meals of this day that can no longer be edited (dispatched, or more than 10 minutes since they were sent to the kitchen)
-        var lockedMeals = o.Meals.Where(m => m.Day == req.DayNumber && OrderRules.IsMealLocked(m, now)).ToDictionary(m => m.Slot);
+        var lockedMeals = o.Meals.Where(m => m.Day == req.DayNumber && OrderRules.IsMealLocked(o, m, now)).ToDictionary(m => m.Slot);
 
         var dayInputs = req.Items.Select(i => i with { DayNumber = req.DayNumber }).ToList();
         var oldBySlot = o.PlanItems.Where(i => i.DayNumber == req.DayNumber).GroupBy(i => i.Slot).ToDictionary(g => g.Key, g => g.ToList());
@@ -284,11 +318,14 @@ public class WorkflowService : IWorkflowService
 
         var oldSnapshots = o.PlanItems.Where(x => x.FoodItemId.HasValue).GroupBy(x => x.FoodItemId!.Value).ToDictionary(g => g.Key, g => g.First());
         var editableOld = o.PlanItems.Where(i => i.DayNumber == req.DayNumber && !lockedMeals.ContainsKey(i.Slot)).ToList();
+        var oldCopy = editableOld.Select(i => new MealPlanItem { DayNumber = i.DayNumber, Slot = i.Slot, FoodItemId = i.FoodItemId, FoodName = i.FoodName, Quantity = i.Quantity, Unit = i.Unit, Instruction = i.Instruction, IsRevisedItem = i.IsRevisedItem }).ToList();
         _db.MealPlanItems.RemoveRange(editableOld);
         foreach (var it in editableOld) o.PlanItems.Remove(it);
 
         var editableInputs = dayInputs.Where(i => !lockedMeals.ContainsKey(i.Slot)).ToList();
         await AddPlanItemsAsync(o, editableInputs, oldSnapshots, ct);
+        var changedExisting = o.Meals.Where(m => m.Day == req.DayNumber && !lockedMeals.ContainsKey(m.Slot) && OldSig(m.Slot) != NewSig(m.Slot)).Select(m => (m.Day, m.Slot)).ToHashSet();
+        ApplyRevisedFlags(oldCopy, o.PlanItems.Where(i => i.Id == 0 && i.DayNumber == req.DayNumber).ToList(), changedExisting);
 
         // update meal rows in place (keeps prepared / dispatched progress); new slots are sent to the kitchen now
         var editableSlots = newBySlot.Keys.Where(s => !lockedMeals.ContainsKey(s)).ToHashSet();
@@ -357,14 +394,14 @@ public class WorkflowService : IWorkflowService
             return;
         }
 
-        // ── after the freeze: slot by slot, 10 minute window ──
+        // ── after the freeze: slot by slot, until each meal's serving time starts ──
         var now = DateTime.UtcNow;
         var today = OrderRules.Today();
         var currentDay = OrderRules.CurrentDayNumber(o, today)
             ?? throw new AppException("This order has no active or future days remaining to revise.");
 
         bool IsLockedSlot(int d, MealSlot sl) =>
-            d < currentDay || OrderRules.IsMealLocked(o.Meals.FirstOrDefault(m => m.Day == d && m.Slot == sl), now);
+            d < currentDay || OrderRules.IsMealLocked(o, o.Meals.FirstOrDefault(m => m.Day == d && m.Slot == sl), now);
 
         var oldBySlot = o.PlanItems.GroupBy(i => (i.DayNumber, i.Slot)).ToDictionary(g => g.Key, g => g.ToList());
         var newBySlot = inputs.GroupBy(i => (i.DayNumber, i.Slot)).ToDictionary(g => g.Key, g => g.ToList());
@@ -418,17 +455,24 @@ public class WorkflowService : IWorkflowService
 
         // Replace only editable items cleanly while preserving locked items verbatim
         var editableOld = o.PlanItems.Where(i => !IsLockedSlot(i.DayNumber, i.Slot)).ToList();
+        var oldCopy = editableOld.Select(i => new MealPlanItem { DayNumber = i.DayNumber, Slot = i.Slot, FoodItemId = i.FoodItemId, FoodName = i.FoodName, Quantity = i.Quantity, Unit = i.Unit, Instruction = i.Instruction, IsRevisedItem = i.IsRevisedItem }).ToList();
         _db.MealPlanItems.RemoveRange(editableOld);
         foreach (var it in editableOld) o.PlanItems.Remove(it);
 
         var editableInputs = inputs.Where(i => !IsLockedSlot(i.DayNumber, i.Slot)).ToList();
         await AddPlanItemsAsync(o, editableInputs, oldSnapshots, ct);
+        // only slots that already went to the kitchen carry a "revised" mark; drafts of later days are plain edits
+        var releasedChanged = changedPairs.Where(p => o.Meals.Any(m => m.Day == p.Day && m.Slot == p.Slot)).ToHashSet();
+        ApplyRevisedFlags(oldCopy, o.PlanItems.Where(i => i.Id == 0).ToList(), releasedChanged);
         ValidateRequiredDays(o, o.PlanItems);
 
         foreach (var (day, slot) in changedPairs)
         {
             var meal = o.Meals.FirstOrDefault(m => m.Day == day && m.Slot == slot);
             var hasItemsNow = newBySlot.ContainsKey((day, slot));
+            // a later day of a Full course that was never sent is only a draft: no meal row, nothing for nurse / kitchen
+            var draftDay = meal == null && day > currentDay && !OrderRules.DayReleased(o, day);
+            if (draftDay) continue;
             if (hasItemsNow)
             {
                 if (meal != null)
@@ -460,9 +504,14 @@ public class WorkflowService : IWorkflowService
             ChangedSlots = changedSummary
         });
 
-        var msg = $"Meal updated for {o.Patient.Name} ({o.Patient.Uhid}) – {changedSummary}";
-        Notify.ToRole(_db, UserRole.Nurse, msg, Labels.Summary(o), "order", o.Id, o.Patient.WardId);
-        Notify.ToRole(_db, UserRole.Kitchen, msg, Labels.Summary(o), "order", o.Id);
+        var releasedSummary = string.Join(", ", releasedChanged.GroupBy(p => p.Day).OrderBy(g => g.Key)
+            .Select(g => $"Day {g.Key} ({string.Join(", ", g.Select(x => Labels.Slot(x.Slot)))})"));
+        if (releasedSummary.Length > 0)
+        {
+            var msg = $"Revised plan: {o.Patient.Name} ({o.Patient.Uhid}) – {releasedSummary}";
+            Notify.ToRole(_db, UserRole.Nurse, msg, Labels.Summary(o), "order", o.Id, o.Patient.WardId);
+            Notify.ToRole(_db, UserRole.Kitchen, msg, Labels.Summary(o), "order", o.Id);
+        }
         await _audit.LogAsync($"Diet plan revised (v{o.CurrentVersion})", $"{o.Patient.Uhid}: {changedSummary}", o.PatientId, o.Patient.Uhid, ct: ct);
         await _db.SaveChangesAsync(ct);
     }
@@ -482,11 +531,15 @@ public class WorkflowService : IWorkflowService
         o.Frozen = true;
         o.FrozenAtUtc = frozenAt;
 
-        // every meal is "sent to the kitchen" at the freeze (today) or when its date starts (later days of a full-duration plan);
-        // the dietitian can edit it for 10 minutes after that moment
+        // today's meals are "sent to the kitchen" at the freeze; the dietitian can edit a meal until its serving time starts
+        var sendDay = OrderRules.CurrentDayNumber(o, OrderRules.Today()) ?? 1;
         foreach (var day in Enumerable.Range(1, o.Days))
+        {
+            // Full course: only today's day goes out at the freeze, the other days stay drafts until the dietitian sends them
+            if (o.PlanningMode == PlanningMode.FullDuration && day != sendDay) continue;
             foreach (var slot in OrderRules.SlotsForDay(o, day))
                 o.Meals.Add(new MealTracking { Day = day, Slot = slot, SentToKitchenAtUtc = OrderRules.ReleaseTimeUtc(o, day, frozenAt) });
+        }
         Notify.ToRole(_db, UserRole.Kitchen, "Chart sent to kitchen", $"{o.Patient.Name} · {Labels.Summary(o)}", "order", o.Id);
         await _audit.LogAsync("ChartFrozen", $"{o.Patient.Uhid}: sent to kitchen", o.PatientId, o.Patient.Uhid, ct: ct);
         await _db.SaveChangesAsync(ct);
@@ -511,7 +564,7 @@ public class WorkflowService : IWorkflowService
                 ? $"Patient declined the {Labels.Division(o.Division)} category for {o.DietName}. Can the category be changed?"
                 : req.Reason.Trim();
             // joins the patient's existing Nurse ↔ Dietitian chat, or starts it
-            var q = await QueryThreads.RaiseAsync(_db, _me.Id, UserRole.Nurse, UserRole.Dietitian, o.PatientId, null, text, ct);
+            var q = await QueryThreads.RaiseAsync(_db, _me.Id, UserRole.Nurse, UserRole.Dietitian, o.PatientId, null, text, ct, "Patient declined diet category");
             await _db.SaveChangesAsync(ct);
             o.DeclinedQueryId = q.Id;
             Notify.ToRole(_db, UserRole.Dietitian, "Patient declined category", $"{o.Patient.Name}: {text}", "query", q.Id);
@@ -588,10 +641,10 @@ public class WorkflowService : IWorkflowService
                 foreach (var it in o.PlanItems.Where(i => i.DayNumber == day.Value && i.Slot == m.Slot))
                     rows.Add(new ProductionLineDto(m.Id, o.Id, o.PatientId, Labels.Slot(m.Slot), o.Patient.Ward.Name, o.Patient.WardId,
                         o.Patient.Ward.Department.Name, m.Stage.ToString(), !string.IsNullOrEmpty(it.FoodCode) ? it.FoodCode : (it.FoodItem?.Code ?? "—"), it.FoodName, it.Quantity, it.Unit,
-                        string.IsNullOrWhiteSpace(it.Instruction) ? "As per dietitian chart" : it.Instruction,
+                        (it.Instruction ?? "").Trim(),
                         m.PreparedAtUtc, m.DispatchedAtUtc, m.DeliveredAtUtc, m.ReceivedAtUtc, m.ReceivedBy?.FullName,
                         m.DispatchReportId, m.DispatchReport?.AcknowledgedAtUtc != null, m.DispatchReport?.AcknowledgedBy?.FullName, m.DispatchReport?.AcknowledgedAtUtc,
-                        m.IsRevised && m.Stage < MealStage.Dispatched));
+                        m.IsRevised && m.Stage < MealStage.Dispatched, it.IsRevisedItem && m.IsRevised && m.Stage < MealStage.Dispatched));
         }
         return rows;
     }
@@ -620,6 +673,37 @@ public class WorkflowService : IWorkflowService
                      w.All(x => x.ReceivedAtUtc != null) ? w.Max(x => x.ReceivedAtUtc) : null,
                      w.Select(x => x.ReceivedBy?.FullName).FirstOrDefault(n => n != null))).ToList()))
             .ToList();
+    }
+
+    /// <summary>Kitchen history: one row per date + meal session with the foods prepared (and the dietitian's cooking instruction),
+    /// when the dispatch report went to transport and who acknowledged it.</summary>
+    public async Task<List<KitchenHistoryRowDto>> KitchenHistoryAsync(DateOnly? from, DateOnly? to, CancellationToken ct)
+    {
+        var meals = await _db.MealTrackings
+            .Include(m => m.DispatchReport).ThenInclude(r => r!.AcknowledgedBy)
+            .Include(m => m.DietOrder).ThenInclude(o => o.PlanItems).ThenInclude(i => i.FoodItem)
+            .Where(m => m.PreparedAtUtc != null).ToListAsync(ct);
+        var f = from ?? OrderRules.Today().AddDays(-30);
+        var t2 = to ?? OrderRules.Today();
+
+        var rows = new List<KitchenHistoryRowDto>();
+        foreach (var g in meals.GroupBy(m => (Date: m.DietOrder.StartDate.AddDays(m.Day - 1), m.Slot))
+                     .Where(g => g.Key.Date >= f && g.Key.Date <= t2)
+                     .OrderByDescending(g => g.Key.Date).ThenBy(g => g.Key.Slot))
+        {
+            var foods = g.SelectMany(m => m.DietOrder.PlanItems.Where(i => i.DayNumber == m.Day && i.Slot == m.Slot))
+                .GroupBy(i => (Code: !string.IsNullOrEmpty(i.FoodCode) ? i.FoodCode : (i.FoodItem?.Code ?? "-"), i.FoodName, Instr: (i.Instruction ?? "").Trim(), i.Unit))
+                .OrderBy(x => x.Key.Code).ThenBy(x => x.Key.Instr)
+                .Select(x => new KitchenHistoryFoodDto(x.Key.Code, x.Key.FoodName, x.Sum(i => i.Quantity), x.Key.Unit, x.Key.Instr)).ToList();
+            var reports = g.Select(m => m.DispatchReport).Where(r => r != null).Distinct().ToList();
+            var acked = reports.Where(r => r!.AcknowledgedAtUtc != null).OrderBy(r => r!.AcknowledgedAtUtc).ToList();
+            rows.Add(new KitchenHistoryRowDto(g.Key.Date, Labels.Slot(g.Key.Slot),
+                g.Where(m => m.DispatchedAtUtc != null).Select(m => m.DispatchedAtUtc).Min(),
+                reports.Count > 0 && acked.Count == reports.Count ? acked.Last()!.AcknowledgedAtUtc : null,
+                reports.Count > 0 && acked.Count == reports.Count ? acked.Last()!.AcknowledgedBy?.FullName : null,
+                foods));
+        }
+        return rows;
     }
 
     private async Task<List<MealTracking>> LoadMealsAsync(List<int> ids, CancellationToken ct)

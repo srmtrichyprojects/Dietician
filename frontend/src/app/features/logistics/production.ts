@@ -21,11 +21,11 @@ export const mealsOf = (lines: ProductionLine[]) => [...new Map(lines.map(l => [
 export function consolidate(lines: ProductionLine[]): ItemRow[] {
   const map = new Map<string, ItemRow & { pids: Set<number>; wpids: Map<string, Set<number>> }>();
   for (const l of lines) {
-    const key = `${l.foodCode}|${l.foodName}|${l.unit}`;
+    const key = `${l.foodCode}|${l.foodName}|${l.unit}|${(l.instruction ?? '').trim()}`;   // same food with a different cooking instruction = its own row
     let r = map.get(key);
-    if (!r) { r = { key, id: l.foodCode, item: l.foodName, unit: l.unit, total: 0, patients: 0, instruction: l.instruction, wards: [], revised: false, pids: new Set(), wpids: new Map() }; map.set(key, r); }
+    if (!r) { r = { key, id: l.foodCode, item: l.foodName, unit: l.unit, total: 0, patients: 0, instruction: (l.instruction ?? '').trim(), wards: [], revised: false, pids: new Set(), wpids: new Map() }; map.set(key, r); }
     r.total += l.quantity; r.pids.add(l.patientId);
-    if (l.isRevised) r.revised = true;
+    if (l.itemRevised) r.revised = true;
     let w = r.wards.find(x => x.ward === l.ward);
     if (!w) { w = { dept: l.department, ward: l.ward, patients: 0, qty: 0 }; r.wards.push(w); r.wpids.set(l.ward, new Set()); }
     w.qty += l.quantity; r.wpids.get(l.ward)!.add(l.patientId);
