@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using NutriCare.Application.Common;
+using NutriCare.Application.LabTests;
 using NutriCare.Domain.Entities;
 using NutriCare.Domain.Enums;
 
@@ -16,7 +17,7 @@ public record PatientRecordDto(
     int OrderId, string Name, string Uhid, string IpNo, string Department, string Ward, string Bed, string Condition,
     int Age, string Sex, DateOnly Date, string Mode, string Prescription, int Days, int? CurrentDay, string? DoctorName,
     string ClinicalNotes, string Remarks, bool ChartPrescribed, List<PlanLineDto> Plan,
-    string ConfirmationText, List<ConsumptionLineDto> Consumption);
+    string ConfirmationText, List<ConsumptionLineDto> Consumption, List<LabTestDto> LabReports);
 
 public interface IHistoryService
 {
@@ -83,8 +84,20 @@ public class HistoryService : IHistoryService
             .Select(m => new ConsumptionLineDto(m.Day, Labels.Slot(m.Slot), OrderRules.FoodFor(o, m.Day, m.Slot),
                 m.Stage >= MealStage.Delivered, m.Response == ConsumptionResponse.None ? null : Labels.Response(m.Response), m.Reason)).ToList();
 
+        var labRows = await _db.LabTests.AsNoTracking()
+            .Include(t => t.RequestedByDoctor)
+            .Include(t => t.ReportFiles)
+            .Where(t => t.PatientId == p.Id)
+            .OrderBy(t => t.OrderNo)
+            .ThenBy(t => t.Id)
+            .ToListAsync(ct);
+        var labs = labRows.Select(t => new LabTestDto(
+            t.Id, t.PatientId, p.Name, p.Uhid, p.IpNo, t.TestName, t.Instruction, t.Priority, t.OrderNo, t.IsMandatory, t.SortOrder, t.Status,
+            t.RequestedByDoctor?.FullName ?? "", t.RequestedAtUtc, t.ReportedAtUtc,
+            t.ReportFiles.OrderBy(f => f.Id).Select(f => new LabTestReportFileDto(f.Id, f.FileName, f.ContentType, f.SizeBytes, f.UploadedAtUtc)).ToList())).ToList();
+
         return new PatientRecordDto(o.Id, p.Name, p.Uhid, p.IpNo, p.Ward.Department.Name, p.Ward.Name, Labels.Bed(p.Bed), p.Condition, p.Age, p.Sex,
             o.StartDate, Labels.Mode(o.Mode), Labels.Summary(o), o.Days, OrderRules.CurrentDayNumber(o, OrderRules.Today()),
-            o.OrderedByDoctor?.FullName, o.ClinicalNotes, o.Remarks, o.ChartPrescribed, plan, confirm, log);
+            o.OrderedByDoctor?.FullName, o.ClinicalNotes, o.Remarks, o.ChartPrescribed, plan, confirm, log, labs);
     }
 }

@@ -19,6 +19,7 @@ public class Patient : BaseEntity
     public string Condition { get; set; } = "";
     public DateOnly AdmittedOn { get; set; }
     public bool IsAdmitted { get; set; } = true;
+    public string PasswordHash { get; set; } = "";
     public int FailedLoginAttempts { get; set; }
     public DateTime? LockoutEndUtc { get; set; }
     public DateTime? LastLoginUtc { get; set; }
@@ -93,6 +94,8 @@ public class DietOrder : BaseEntity
     public int Days { get; set; } = 1;
     public DateOnly StartDate { get; set; }              // Day 1; "today" day number is derived from this
     public string ClinicalNotes { get; set; } = "";
+    public string FoodAllergy { get; set; } = "";
+    public string DrugAllergy { get; set; } = "";
     public string Remarks { get; set; } = "";
 
     // workflow state
@@ -171,6 +174,9 @@ public class MealTracking : BaseEntity
     public DateTime? DispatchedAtUtc { get; set; }
     public DateTime? DeliveredAtUtc { get; set; }
     public DateTime? ReceivedAtUtc { get; set; }
+    /// <summary>When this meal was released to the kitchen. The dietitian can edit it for 10 minutes after this moment.
+    /// Day-by-day: freeze / "Save day" time. Full duration: the later of the freeze time and the start of that date.</summary>
+    public DateTime? SentToKitchenAtUtc { get; set; }
     public int? ReceivedById { get; set; }              // ward nurse who signed for the delivery
     public AppUser? ReceivedBy { get; set; }
     public int? DispatchReportId { get; set; }
@@ -211,6 +217,9 @@ public class Query : BaseEntity
     public UserRole ToRole { get; set; }
     public string Text { get; set; } = "";
     public QueryStatus Status { get; set; } = QueryStatus.Pending;
+    public int? ResolvedById { get; set; }
+    public AppUser? ResolvedBy { get; set; }
+    public DateTime? ResolvedAtUtc { get; set; }
     public ICollection<QueryMessage> Messages { get; set; } = new List<QueryMessage>();
 }
 
@@ -230,7 +239,9 @@ public class LabTest : BaseEntity
     public Patient Patient { get; set; } = null!;
     public string TestName { get; set; } = "";
     public string? Instruction { get; set; }
-    public LabTestPriority Priority { get; set; } = LabTestPriority.Normal;
+    public LabTestPriority Priority { get; set; } = LabTestPriority.Low;
+    public int OrderNo { get; set; }
+    public bool IsMandatory { get; set; }
     public int SortOrder { get; set; }
     public LabTestStatus Status { get; set; } = LabTestStatus.Pending;
     public int RequestedByDoctorId { get; set; }

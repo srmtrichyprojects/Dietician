@@ -232,7 +232,7 @@ import { IconComponent } from '../../shared/icon.component';
             <p class="text-xs text-amber-700">Pending Queries</p><p class="text-2xl font-bold text-slate-900 mt-1">{{ r.queries.pending }}</p>
           </div>
           <div class="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
-            <p class="text-xs text-emerald-700">Answered Queries</p><p class="text-2xl font-bold text-slate-900 mt-1">{{ r.queries.answered }}</p>
+            <p class="text-xs text-emerald-700">Resolved Queries</p><p class="text-2xl font-bold text-slate-900 mt-1">{{ r.queries.resolved }}</p>
           </div>
         </div>
       </section>
@@ -282,8 +282,7 @@ export class AdminReportDetailComponent {
   }
 
   priorityChip(p: LabTestPriority): string {
-    if (p === 'Critical') return 'bg-red-50 text-red-700 border-red-200';
-    if (p === 'Urgent') return 'bg-amber-50 text-amber-700 border-amber-200';
+    if (p === 'High') return 'bg-red-50 text-red-700 border-red-200';
     return 'bg-slate-100 text-slate-700 border-slate-200';
   }
 
@@ -305,7 +304,7 @@ export class AdminReportDetailComponent {
       ['4. Status Timeline', r.timeline.length ? r.timeline.map(t => `${t.step}: ${t.status} (${t.detail})`).join('\n') : 'No timeline'],
       ['5. Delivery & Consumption', `Meals: ${r.totalMeals} | Delivered: ${r.deliveredMeals} | Received: ${r.receivedMeals} | Fully: ${r.fullyConsumed} | Partial: ${r.partiallyConsumed} | Not Consumed: ${r.notConsumed}`],
       ['6. Lab Records', r.labTests.length ? r.labTests.map(t => `#${t.sortOrder} ${t.testName} [${t.priority}] - ${t.status}`).join('\n') : 'No lab tests'],
-      ['7. Queries Summary', `Total: ${r.queries.total} | Pending: ${r.queries.pending} | Answered: ${r.queries.answered}`]
+      ['7. Queries Summary', `Total: ${r.queries.total} | Pending: ${r.queries.pending} | Resolved: ${r.queries.resolved}`]
     ];
 
     const bytes = makePdf(

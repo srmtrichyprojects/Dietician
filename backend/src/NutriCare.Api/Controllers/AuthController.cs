@@ -19,9 +19,6 @@ public class AuthController : ControllerBase
     [HttpPost("login")]
     public async Task<LoginResponse> Login(LoginRequest req, CancellationToken ct) => await _auth.LoginAsync(req, ct);
 
-    [HttpPost("patient-login")]
-    public async Task<LoginResponse> PatientLogin(PatientLoginRequest req, CancellationToken ct) => await _auth.PatientLoginAsync(req, ct);
-
     /// <summary>Always returns 200 so that nobody can find out which e-mails exist.</summary>
     [HttpPost("forgot-password")]
     public async Task<IActionResult> Forgot(ForgotPasswordRequest req, CancellationToken ct)

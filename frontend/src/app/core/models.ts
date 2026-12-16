@@ -14,19 +14,24 @@ export interface LoginResponse { token: string; expiresAtUtc: string; user: User
 
 export interface MealStatus {
   day: number; slot: string; food: string; stage: string; delivered: boolean; response: string | null; reason: string | null;
+  /** when the meal was sent to the kitchen / until when the dietitian can still edit it (10 minutes later) */
+  sentToKitchenAtUtc?: string | null; lockedAtUtc?: string | null;
 }
 export interface FoodStatus {
   orderId: number; patientType: PatientType; planningMode: PlanningMode; currentVersion: number; mode: FeedingMode; modeLabel: string; summary: string; division: CostCategory | null;
-  dietName: string | null; subType: string | null; days: number; currentDay: number | null; pendingPlanDay: number | null; chartPrescribed: boolean; chartStarted: boolean;
+  dietName: string | null; subType: string | null; days: number; currentDay: number | null; pendingPlanDay: number | null; status: string; chartPrescribed: boolean; chartStarted: boolean;
   confirmation: 'NotApplicable' | 'Pending' | 'Confirmed' | 'Declined'; frozen: boolean; npoAcknowledged: boolean;
-  declinedQueryId: number | null; clinicalNotes: string; remarks: string; assignedDietitianId: number | null; assignedDietitianName: string | null;
+  declinedQueryId: number | null; clinicalNotes: string; foodAllergy?: string; drugAllergy?: string; remarks: string; assignedDietitianId: number | null; assignedDietitianName: string | null;
   slots: string[]; meals: MealStatus[];
 }
 export interface Patient {
   id: number; uhid: string; ipNo: string; name: string; age: number; sex: string; wardId: number; ward: string;
   department: string; bed: string; condition: string; admittedOn: string; prescribed: boolean; order: FoodStatus | null;
 }
-export interface PatientRef { id: number; uhid: string; name: string; ipNo: string; wardId: number; ward: string; department: string; }
+export interface PatientRef {
+  id: number; uhid: string; name: string; ipNo: string; wardId: number; ward: string; department: string;
+  doctorName?: string | null; dietitianName?: string | null; nurseName?: string | null;
+}
 
 export interface Lookups {
   wards: Ward[]; departments: string[]; diets: Record<CostCategory, string[]>;
@@ -34,15 +39,18 @@ export interface Lookups {
 }
 
 export interface PlaceOrderRequest {
-  patientId: number; patientType: PatientType; clinicalNotes: string; mode: FeedingMode; division: CostCategory | null; dietName: string | null;
+  patientId: number; patientType: PatientType; clinicalNotes: string; foodAllergy?: string; drugAllergy?: string; mode: FeedingMode; division: CostCategory | null; dietName: string | null;
   subType: string | null; days: number; assignedDietitianId: number | null; remarks: string;
 }
 
 /** One chat thread (per patient + pair of roles; Transport ward queries have no patient: uhid is empty and patientName is the ward). */
 export interface QueryItem {
   id: number; code: string; patientId: number | null; uhid: string; patientName: string; ipNo: string; department: string; ward: string;
-  text: string; lastFromName: string; fromRole: Role; toRole: Role; peerRole: Role; status: 'Pending' | 'Answered';
+  text: string; lastFromName: string; fromRole: Role; toRole: Role; peerRole: Role;
+  fromPersonName: string; toPersonName: string;
+  status: 'Pending' | 'Resolved';
   awaitingMe: boolean; lastAtUtc: string; messages: number;
+  resolvedByName?: string | null; resolvedAtUtc?: string | null;
 }
 export interface QueryMessage { id: number; senderName: string; senderRole: Role; text: string; sentAtUtc: string; mine: boolean; }
 export interface QueryDetail { query: QueryItem; messages: QueryMessage[]; }
@@ -57,6 +65,7 @@ export interface PatientRecord {
   currentDay: number | null; doctorName: string | null; clinicalNotes: string; remarks: string; chartPrescribed: boolean;
   plan: { dayNumber: number; slot: string; food: string }[]; confirmationText: string;
   consumption: { day: number; slot: string; food: string; delivered: boolean; response: string | null; reason: string | null }[];
+  labReports: LabTest[];
 }
 
 export interface AppNotification { id: number; title: string; body: string; kind: string; refId: number | null; isRead: boolean; createdAtUtc: string; }
@@ -117,17 +126,17 @@ export interface ProductionLine {
 export interface BatchWard { department: string; ward: string; patients: number; deliveredAtUtc: string | null; receivedAtUtc: string | null; receivedBy: string | null; }
 export interface Batch { date: string; slot: string; patients: number; preparedAtUtc: string | null; dispatchedAtUtc: string | null; wards: BatchWard[]; }
 
-export type LabTestPriority = 'Normal' | 'Urgent' | 'Critical';
+export type LabTestPriority = 'Low' | 'High';
 export type LabTestStatus = 'Pending' | 'Reported';
 export interface LabTestReportFile { id: number; fileName: string; contentType: string; sizeBytes: number; uploadedAtUtc: string; }
 export interface LabTest {
   id: number; patientId: number; patientName: string; uhid: string; ipNo: string;
   testName: string; instruction: string | null;
-  priority: LabTestPriority; sortOrder: number; status: LabTestStatus;
+  priority: LabTestPriority; orderNo: number; isMandatory: boolean; sortOrder: number; status: LabTestStatus;
   requestedByDoctorName: string; requestedAtUtc: string; reportedAtUtc: string | null;
   reportFiles: LabTestReportFile[];
 }
-export interface CreateLabTestItem { testName: string; instruction: string | null; priority: LabTestPriority; sortOrder: number; }
+export interface CreateLabTestItem { testName: string; instruction: string | null; priority: LabTestPriority; isMandatory: boolean; sortOrder: number; }
 
 export interface AdminRoleCount { role: Role; count: number; }
 export interface AuditLogItem {
@@ -173,7 +182,7 @@ export interface AdminReportMealLog {
   day: number; slot: string; food: string; stage: string;
   response: string | null; reason: string | null; receivedBy: string | null;
 }
-export interface AdminReportQueriesSummary { total: number; pending: number; answered: number; }
+export interface AdminReportQueriesSummary { total: number; pending: number; resolved: number; }
 export interface AdminPatientReport {
   patientId: number; name: string; uhid: string; ipNo: string; age: number; sex: string;
   department: string; ward: string; bed: string; admittedOn: string; condition: string;

@@ -4,31 +4,31 @@ import { ApiService } from '../../core/api.service';
 import { Patient } from '../../core/models';
 import { PollService } from '../../core/poll.service';
 import { todayLong } from '../../core/util';
-import { WardSelectComponent } from './ward-select.component';
+import { WardSelectComponent, matchesDeptWard } from './ward-select.component';
 
 @Component({
   selector: 'app-dashboard',
   imports: [WardSelectComponent],
   template: `
   <div class="flex flex-col gap-6">
-    <div class="flex items-center justify-between">
+    <div class="flex items-start justify-between gap-4 flex-wrap">
       <div>
         <h1 class="text-2xl font-bold text-slate-900">Dashboard</h1>
         <p class="text-sm text-slate-500 mt-0.5">{{ today }}</p>
       </div>
-      <app-ward-select [(value)]="ward" />
+      <app-ward-select [(department)]="department" [(ward)]="ward" />
     </div>
 
     <div class="grid grid-cols-3 gap-4">
       <div class="rounded-2xl p-6 flex flex-col gap-2 border bg-emerald-50 border-emerald-100">
         <span class="text-sm font-medium text-slate-600">Wards handled</span>
         <span class="text-4xl font-bold text-slate-900">{{ wardCount() }}</span>
-        <span class="text-xs text-slate-600">{{ ward() === 'all' ? 'All assigned wards' : ward() }}</span>
+        <span class="text-xs text-slate-600">{{ scopeLabel() ?? 'All assigned wards' }}</span>
       </div>
       <div class="rounded-2xl p-6 flex flex-col gap-2 border bg-amber-50 border-amber-100">
         <span class="text-sm font-medium text-slate-600">Pending cases</span>
         <span class="text-4xl font-bold text-slate-900">{{ pending().length }}</span>
-        <span class="text-xs text-slate-600">in {{ ward() === 'all' ? 'all wards' : ward() }}</span>
+        <span class="text-xs text-slate-600">in {{ scopeLabel() ?? 'all wards' }}</span>
       </div>
       <div class="rounded-2xl p-6 flex flex-col gap-2 border bg-slate-50 border-slate-200">
         <span class="text-sm font-medium text-slate-600">Total Cases</span>
@@ -69,11 +69,13 @@ export class DashboardComponent {
   private poll = inject(PollService);
 
   today = todayLong();
+  department = signal('all');
   ward = signal('all');
   patients = signal<Patient[]>([]);
   loaded = signal(false);
 
-  pending = computed(() => this.patients().filter(p => !p.prescribed && (this.ward() === 'all' || p.ward === this.ward())));
+  scopeLabel = computed(() => this.ward() !== 'all' ? this.ward() : this.department() !== 'all' ? this.department() : null);
+  pending = computed(() => this.patients().filter(p => !p.prescribed && matchesDeptWard(p, this.department(), this.ward())));
   wardCount = computed(() => new Set(this.pending().map(p => p.ward)).size);
 
   constructor() {

@@ -58,6 +58,7 @@ public class QueriesController : ControllerBase
     [HttpGet("{id:int}")] public async Task<QueryDetailDto> Get(int id, CancellationToken ct) => await _svc.GetAsync(id, ct);
     [HttpPost] public async Task<QueryDetailDto> Create(CreateQueryRequest req, CancellationToken ct) => await _svc.CreateAsync(req, ct);
     [HttpPost("{id:int}/reply")] public async Task<QueryDetailDto> Reply(int id, ReplyRequest req, CancellationToken ct) => await _svc.ReplyAsync(id, req, ct);
+    [HttpPost("{id:int}/resolve")] public async Task<QueryDetailDto> Resolve(int id, CancellationToken ct) => await _svc.ResolveAsync(id, ct);
 }
 
 [ApiController, Authorize(Roles = nameof(UserRole.Doctor) + "," + nameof(UserRole.Dietitian) + "," + nameof(UserRole.Nurse) + "," + nameof(UserRole.Kitchen) + "," + nameof(UserRole.Transport) + "," + nameof(UserRole.Admin))]
@@ -125,6 +126,21 @@ public class LabTestsController : ControllerBase
     public async Task<IActionResult> DownloadReport(int fileId, CancellationToken ct)
     {
         var f = await _svc.DownloadReportAsync(fileId, ct);
+        return File(f.Content, f.ContentType, f.FileName);
+    }
+}
+
+[ApiController, Authorize(Roles = nameof(UserRole.Doctor))]
+[Route("api/doctor/patients/{id:int}/lab-reports")]
+public class DoctorLabReportsController : ControllerBase
+{
+    private readonly ILabTestService _svc;
+    public DoctorLabReportsController(ILabTestService svc) { _svc = svc; }
+
+    [HttpGet("files.zip")]
+    public async Task<IActionResult> DownloadAllZip(int id, CancellationToken ct)
+    {
+        var f = await _svc.DownloadAllReportsZipAsync(id, ct);
         return File(f.Content, f.ContentType, f.FileName);
     }
 }

@@ -1,7 +1,6 @@
 namespace NutriCare.Application.Auth;
 
-public record LoginRequest(string Email, string Password);
-public record PatientLoginRequest(string Uhid, string DateOfBirth);
+public record LoginRequest(string Identifier, string Password);
 public record ForgotPasswordRequest(string Email);
 public record VerifyOtpRequest(string Email, string Otp);
 public record ResetPasswordRequest(string Email, string Otp, string NewPassword);

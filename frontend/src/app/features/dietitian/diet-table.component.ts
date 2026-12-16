@@ -23,12 +23,7 @@ import { WF_CHIP, WF_LABEL, WF_RANK, modeLabel, wfStatus } from '../../core/util
             <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ p.bed }}</td>
             <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ mode(p) }}</td>
             <td class="px-4 py-3.5 whitespace-nowrap">
-              <div class="flex items-center gap-1.5 flex-wrap">
-                <span class="chip" [class]="chip(p)">{{ label(p) }}</span>
-                @if (p.order?.pendingPlanDay; as pd) {
-                  <span class="chip bg-amber-50 text-amber-700 border-amber-200">Day {{ pd }} pending</span>
-                }
-              </div>
+              <span class="chip" [class]="chip(p)">{{ label(p) }}</span>
             </td>
           </tr>
         } @empty {
@@ -44,7 +39,7 @@ export class DietTableComponent {
   pick = output<Patient>();
 
   sorted = computed(() => [...this.patients()].sort((a, b) => WF_RANK[wfStatus(a.order)] - WF_RANK[wfStatus(b.order)]));
-  mode = (p: Patient) => p.order ? `${modeLabel(p.order.mode)} · ${p.order.dietName ?? p.order.subType ?? ''}` : '—';
+  mode = (p: Patient) => p.order ? modeLabel(p.order.mode) : '—';
   label = (p: Patient) => WF_LABEL[wfStatus(p.order)];
   chip = (p: Patient) => WF_CHIP[wfStatus(p.order)];
 }

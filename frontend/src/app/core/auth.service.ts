@@ -34,13 +34,8 @@ export class AuthService {
 
   get token(): string | null { return this.read(TOKEN_KEY); }
 
-  login(email: string, password: string, remember: boolean) {
-    return this.api.login(email.trim(), password).pipe(
-      tap(res => this.saveSession(res, remember)));
-  }
-
-  patientLogin(uhid: string, dateOfBirth: string, remember: boolean) {
-    return this.api.patientLogin(uhid.trim(), dateOfBirth.trim()).pipe(
+  login(identifier: string, password: string, remember: boolean) {
+    return this.api.login(identifier.trim(), password).pipe(
       tap(res => this.saveSession(res, remember)));
   }
 

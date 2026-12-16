@@ -279,7 +279,8 @@ public static class DbSeeder
                 Uhid = $"UHID-{20240 + num}", IpNo = $"IP-2026-{480 + num:00000}", Name = name, Age = age,
                 DateOfBirth = DobFor(age, num), Sex = sex,
                 Ward = W(ward), BedEntity = bedMap.TryGetValue((ward, bed), out var be) ? be : null, Bed = bed,
-                Condition = cond, AdmittedOn = today.AddDays(-daysAgo), IsAdmitted = admitted
+                Condition = cond, AdmittedOn = today.AddDays(-daysAgo), IsAdmitted = admitted,
+                PasswordHash = H($"Patient@{20240 + num}")
             };
             P[key] = p; db.Patients.Add(p);
         }
@@ -357,6 +358,8 @@ public static class DbSeeder
                 FrozenAtUtc = s.Frozen ? (freezeFloor > now ? now.AddMinutes(-30) : freezeFloor) : null, IsActive = active,
                 AssessmentJson = (s.Chart || s.DraftSaved) ? Assessment(p, s.Mode == FeedingMode.Npo, s.Sub) : "{}"
             };
+            // P-018 was frozen a few minutes ago so the dietitian's 10-minute edit window is still open in the demo
+            if (s.Key == "P-018" && s.Frozen && startDaysAgo == 0) o.FrozenAtUtc = now.AddMinutes(-4);
             void AddSlotPlanItems(int dayNum, MealSlot slot, string[]? overrideNames = null)
             {
                 if (s.Mode == FeedingMode.Oral)
@@ -470,6 +473,7 @@ public static class DbSeeder
                         var t = new MealTracking
                         {
                             Day = day, Slot = slot, Stage = m.Stage,
+                            SentToKitchenAtUtc = OrderRules.ReleaseTimeUtc(o, day, o.FrozenAtUtc ?? now),
                             IsRevised = mealDate == today && s.Key == "P-003" && slot == Dinner,
                             Response = resp, Reason = reason
                         };
@@ -554,8 +558,7 @@ public static class DbSeeder
                 new() { [1] = D((Breakfast, Full), (MidMorning, Full), (Lunch, Full), (EveningSnack, Recv), (Dinner, Pend)) }, RepeatAllDays: true), "Appetite improving."),
             (new("P-008", PatientType.PostSurgery, FeedingMode.Oral, CostCategory.Payable, "Low Residue Diet", null, 6, 1, true, ConfirmationStatus.Declined, false, false, S5), "Low residue after GI surgery."),
             (new("P-009", PatientType.PostSurgery, FeedingMode.Oral, CostCategory.Subsidized, "High Protein Diet", null, 3, 2, true, C, true, false, S4,
-                new() { [1] = D((Breakfast, NotC("Nausea, refused food")), (Lunch, Full)),
-                        [2] = D((Breakfast, Full), (Lunch, Pend), (EveningSnack, Prep), (Dinner, Pend)) }, RepeatAllDays: true), "High protein for wound healing."),
+                new() { [1] = D((Breakfast, NotC("Nausea, refused food")), (Lunch, Full)) }), "High protein for wound healing."),
             (new("P-010", PatientType.InPatient, FeedingMode.Oral, CostCategory.Free, "Clear Liquid", null, 5, 1, false, NA, false, false, Array.Empty<MealSlot>()), "Febrile, tolerating sips."),
             (new("P-015", PatientType.InPatient, FeedingMode.Oral, CostCategory.Payable, "Normal Adult Diet", null, 5, 1, true, ConfirmationStatus.Pending, false, false, S4B, RepeatAllDays: true), "Hypertension, normal diet with less salt."),
             (new("P-016", PatientType.InPatient, FeedingMode.Enteral, null, null, "Kitchen Feed", 5, 1, true, NA, false, false, S3, RepeatAllDays: true), "Dysphagia, tube feeding."),
@@ -568,6 +571,14 @@ public static class DbSeeder
         };
         var built = new Dictionary<string, DietOrder>();
         foreach (var (s, notes) in seeds) built[s.Key] = Build(s, true, s.Day - 1, notes);
+        built["P-001"].FoodAllergy = "Shellfish, prawns";
+        built["P-001"].DrugAllergy = "Penicillin";
+        built["P-003"].FoodAllergy = "Peanuts";
+        built["P-003"].DrugAllergy = "Sulfa drugs";
+        built["P-004"].FoodAllergy = "Lactose / cow's milk";
+        built["P-008"].DrugAllergy = "NSAIDs (Ibuprofen)";
+        built["P-021"].FoodAllergy = "Tree nuts";
+        built["P-021"].DrugAllergy = "Aspirin";
 
         // seed v2 revision on P-003 (frozen ICU order, Day 1 Dinner flagged Revised and not yet dispatched)
         var p003 = built["P-003"];
@@ -693,57 +704,70 @@ public static class DbSeeder
         }
 
         // ── queries (one chat thread per patient + pair of roles; Transport ward queries have no patient) ──
-        Query Q(string? key, int? ward, AppUser from, UserRole fromRole, UserRole to, QueryStatus st, int minutesAgo, params (AppUser who, UserRole role, string text, int minsAgo)[] msgs)
+        Query Q(string? key, int? ward, AppUser from, UserRole fromRole, UserRole to, QueryStatus st, AppUser? resolvedBy, int minutesAgo, params (AppUser who, UserRole role, string text, int minsAgo)[] msgs)
         {
             var q = new Query { CreatedBy = from, FromRole = fromRole, ToRole = to, Text = msgs[0].text, Status = st, CreatedAt = now.AddMinutes(-minutesAgo) };
             if (key != null) q.Patient = P[key];
             if (ward != null) q.Ward = W(ward.Value);
             foreach (var m in msgs) q.Messages.Add(new QueryMessage { Sender = m.who, SenderRole = m.role, Text = m.text, CreatedAt = now.AddMinutes(-m.minsAgo) });
             q.LastActivityAt = q.Messages.Max(m => m.CreatedAt);
+            if (st == QueryStatus.Resolved && resolvedBy != null)
+            {
+                q.ResolvedBy = resolvedBy;
+                q.ResolvedAtUtc = q.LastActivityAt.AddMinutes(5);
+            }
             db.Queries.Add(q);
             return q;
         }
-        // Nurse → Doctor: answered, then a follow-up in the SAME chat (pending again)
-        Q("P-004", null, nurse1, UserRole.Nurse, UserRole.Doctor, QueryStatus.Pending, 300,
+        // Nurse ↔ Doctor
+        Q("P-004", null, nurse1, UserRole.Nurse, UserRole.Doctor, QueryStatus.Pending, null, 300,
             (nurse1, UserRole.Nurse, "Patient wants to know if he can have extra fluids in the afternoon. He is on the cardiac diet.", 300),
             (doc1, UserRole.Doctor, "Keep total fluids within 1.5 L per day. Extra tea is fine in moderation.", 280),
             (nurse1, UserRole.Nurse, "Thank you doctor. Is coconut water also counted in the 1.5 L?", 40));
-        Q("P-001", null, nurse1, UserRole.Nurse, UserRole.Doctor, QueryStatus.Answered, 480,
+        Q("P-001", null, nurse1, UserRole.Nurse, UserRole.Doctor, QueryStatus.Resolved, doc1, 480,
             (nurse1, UserRole.Nurse, "Patient is NPO and asking for sips of water because of a dry mouth. Is it allowed?", 480),
             (doc1, UserRole.Doctor, "Ice chips only, up to 30 ml per hour. Keep NPO otherwise until the surgical review.", 455));
-        Q("P-017", null, nurse1, UserRole.Nurse, UserRole.Doctor, QueryStatus.Pending, 150,
+        Q("P-017", null, nurse1, UserRole.Nurse, UserRole.Doctor, QueryStatus.Pending, null, 150,
             (nurse1, UserRole.Nurse, "Please confirm the endoscopy slot so that the NPO timing can be planned.", 150));
-        // Dietitian → Doctor
-        Q("P-007", null, diet1, UserRole.Dietitian, UserRole.Doctor, QueryStatus.Pending, 105,
+        Q("P-002", null, doc1, UserRole.Doctor, UserRole.Nurse, QueryStatus.Pending, null, 110,
+            (doc1, UserRole.Doctor, "Please monitor hourly urine output and TPN tolerance overnight.", 110));
+        Q("P-003", null, doc1, UserRole.Doctor, UserRole.Nurse, QueryStatus.Pending, null, 130,
+            (doc1, UserRole.Doctor, "Please record the fluid intake for this patient for the next 24 hours.", 130),
+            (nurse1, UserRole.Nurse, "Noted, intake is being recorded every shift. Should we log oral sips separately?", 90));
+        // Dietitian ↔ Doctor
+        Q("P-007", null, diet1, UserRole.Dietitian, UserRole.Doctor, QueryStatus.Pending, null, 105,
             (diet1, UserRole.Dietitian, "Appetite is improving after pneumonia. Can the calorie target be raised from 2000 to 2200 kcal?", 105));
-        Q("P-008", null, diet1, UserRole.Dietitian, UserRole.Doctor, QueryStatus.Pending, 200,
+        Q("P-008", null, diet1, UserRole.Dietitian, UserRole.Doctor, QueryStatus.Pending, null, 200,
             (diet1, UserRole.Dietitian, "Patient declined the Payable category for Low Residue Diet (reported by the nurse). Can the category be changed to Free of cost?", 200));
-        Q("P-003", null, diet1, UserRole.Dietitian, UserRole.Doctor, QueryStatus.Answered, 75,
+        Q("P-003", null, diet1, UserRole.Dietitian, UserRole.Doctor, QueryStatus.Resolved, diet1, 75,
             (diet1, UserRole.Dietitian, "Planning to skip the Mid-Morning and Bedtime slots for the Soft Diet since intake is already low. Is that okay?", 75),
             (doc1, UserRole.Doctor, "Fine, but keep the evening snack and review in two days.", 50));
-        // Doctor → Dietitian / Nurse
-        Q("P-004", null, doc1, UserRole.Doctor, UserRole.Dietitian, QueryStatus.Pending, 95,
+        Q("P-004", null, doc1, UserRole.Doctor, UserRole.Dietitian, QueryStatus.Pending, null, 95,
             (doc1, UserRole.Doctor, "Please keep the sodium below 2 g per day in the cardiac diet.", 95));
-        Q("P-003", null, doc1, UserRole.Doctor, UserRole.Nurse, QueryStatus.Answered, 130,
-            (doc1, UserRole.Doctor, "Please record the fluid intake for this patient for the next 24 hours.", 130),
-            (nurse1, UserRole.Nurse, "Noted, intake is being recorded every shift.", 110));
-        // Nurse → Dietitian: the declined category (the order's "Queried" status links to this chat)
-        var declined = Q("P-008", null, nurse2, UserRole.Nurse, UserRole.Dietitian, QueryStatus.Pending, 260,
+        // Nurse ↔ Dietitian (P-008 declined category keeps "Queried" status while Pending)
+        var declined = Q("P-008", null, nurse2, UserRole.Nurse, UserRole.Dietitian, QueryStatus.Pending, null, 260,
             (nurse2, UserRole.Nurse, "Patient wants a lighter option for the Payable category. Can it be changed?", 260),
             (diet1, UserRole.Dietitian, "Understood. I am checking with the doctor.", 240),
             (nurse2, UserRole.Nurse, "Patient declined the Payable category for Low Residue Diet. Can the category be changed?", 30));
-        // Kitchen → Dietitian
-        Q("P-003", null, kitchen1, UserRole.Kitchen, UserRole.Dietitian, QueryStatus.Pending, 55,
+        Q("P-001", null, diet1, UserRole.Dietitian, UserRole.Nurse, QueryStatus.Pending, null, 65,
+            (diet1, UserRole.Dietitian, "Please confirm once the patient is ready to transition from NPO to clear liquids.", 65));
+        // Kitchen ↔ Dietitian
+        Q("P-003", null, kitchen1, UserRole.Kitchen, UserRole.Dietitian, QueryStatus.Pending, null, 55,
             (kitchen1, UserRole.Kitchen, "Soft diet items for this patient need ragi porridge, but ragi flour is out of stock. Can it be replaced with rice porridge?", 55));
-        // Transport → Nurse (ward) / Kitchen
-        Q(null, 1, transport1, UserRole.Transport, UserRole.Nurse, QueryStatus.Answered, 220,
+        Q("P-005", null, diet1, UserRole.Dietitian, UserRole.Kitchen, QueryStatus.Pending, null, 80,
+            (diet1, UserRole.Dietitian, "Please prepare low-oil chapati and dal for dinner for this patient.", 80));
+        Q("P-007", null, kitchen1, UserRole.Kitchen, UserRole.Dietitian, QueryStatus.Resolved, diet1, 210,
+            (kitchen1, UserRole.Kitchen, "Should the soft diet buttermilk be served plain without salt?", 210),
+            (diet1, UserRole.Dietitian, "Yes, serve plain unsalted buttermilk.", 190));
+        // Transport ↔ Nurse (ward) / Kitchen
+        Q(null, 1, transport1, UserRole.Transport, UserRole.Nurse, QueryStatus.Resolved, nurse1, 220,
             (transport1, UserRole.Transport, "Ward 1 lift is under maintenance. Which entrance should we use for the meal trolley?", 220),
             (nurse1, UserRole.Nurse, "Please use the service entrance near the pantry.", 200));
-        Q(null, 2, nurse1, UserRole.Nurse, UserRole.Transport, QueryStatus.Pending, 120,
+        Q(null, 2, nurse1, UserRole.Nurse, UserRole.Transport, QueryStatus.Pending, null, 120,
             (nurse1, UserRole.Nurse, "The Dinner trolley reached Ward 2 very late yesterday. Please deliver 15 minutes earlier today.", 120));
-        Q(null, 5, transport1, UserRole.Transport, UserRole.Nurse, QueryStatus.Pending, 35,
+        Q(null, 5, transport1, UserRole.Transport, UserRole.Nurse, QueryStatus.Pending, null, 35,
             (transport1, UserRole.Transport, "Nobody is at the Ward 5 nursing station to receive the trolley. Who should we hand over to?", 35));
-        Q(null, null, transport1, UserRole.Transport, UserRole.Kitchen, QueryStatus.Pending, 45,
+        Q(null, null, transport1, UserRole.Transport, UserRole.Kitchen, QueryStatus.Pending, null, 45,
             (transport1, UserRole.Transport, "The Dinner trolley is missing two ward labels. Please re-label before dispatch.", 45));
 
         // ── notifications ──
@@ -759,60 +783,93 @@ public static class DbSeeder
         // link Q-005 to the declined order (doctor sees "View query" on the Food Status tab)
         built["P-008"].DeclinedQueryId = declined.Id;
 
-        // ── lab tests (sample pending & reported tests across priorities) ──
+        // ── lab tests (sample pending & reported tests across dates, OrderNo, Mandatory, Low/High) ──
+        var todayStartUtc = IstUtc(today, 0, 5);
+        DateTime TodayOrderTime(int minsAgo)
+        {
+            var t = now.AddMinutes(-minsAgo);
+            return t < todayStartUtc ? todayStartUtc : t;
+        }
+        var p1T3Order = TodayOrderTime(120);
+        var p1T3Upload = p1T3Order.AddMinutes(45) <= now ? p1T3Order.AddMinutes(45) : now.AddMinutes(-5);
+        if (p1T3Upload <= p1T3Order) p1T3Upload = p1T3Order.AddMinutes(1);
+        var p1T4Order = p1T3Upload.AddMinutes(5) <= now ? p1T3Upload.AddMinutes(5) : now;
+
         var cbcReport = System.Text.Encoding.UTF8.GetBytes("NutriCare Lab Report\nPatient: Lakshmi Devi (UHID-20241)\nTest: Complete Blood Count (CBC)\nResult: Hb 11.8 g/dL, WBC 7,400 /uL, Platelets 2.4 L/uL\nStatus: Reported\n");
+        var albuminReport = System.Text.Encoding.UTF8.GetBytes("NutriCare Lab Report\nPatient: Lakshmi Devi (UHID-20241)\nTest: Serum Albumin & Total Protein\nResult: Albumin 3.4 g/dL, Total Protein 6.5 g/dL\nStatus: Reported\n");
+        var lftReport = System.Text.Encoding.UTF8.GetBytes("NutriCare Lab Report\nPatient: Lakshmi Devi (UHID-20241)\nTest: Liver Function Test (LFT)\nResult: Bilirubin 0.9 mg/dL, SGOT 28 U/L, SGPT 31 U/L\nStatus: Reported\n");
         var abgReport = System.Text.Encoding.UTF8.GetBytes("NutriCare Lab Report\nPatient: Kiran Rao (UHID-20242)\nTest: Arterial Blood Gas (ABG)\nResult: pH 7.36, pCO2 39 mmHg, HCO3 22 mmol/L\nStatus: Reported\n");
         var abgSummary = System.Text.Encoding.UTF8.GetBytes("NutriCare Lab Attachment\nPatient: Kiran Rao (UHID-20242)\nNote: Repeat lactate 1.4 mmol/L\n");
         var fatimaReport = System.Text.Encoding.UTF8.GetBytes("NutriCare Lab Report\nPatient: Fatima Sheikh (UHID-20247)\nTest: Complete Blood Count (CBC)\nResult: Hb 12.6 g/dL, WBC 6,900 /uL, Platelets 2.6 L/uL\nStatus: Reported\n");
+
         db.LabTests.AddRange(
+            // P-001 (Lakshmi Devi): 3 different days (2 days ago, yesterday, today x2), OrderNo 1..4
             new LabTest
             {
                 Patient = P["P-001"], TestName = "Complete Blood Count (CBC)", Instruction = "Fasting morning sample",
-                Priority = LabTestPriority.Normal, SortOrder = 1, Status = LabTestStatus.Reported,
-                RequestedByDoctor = doc1, RequestedAtUtc = now.AddHours(-6), ReportedAtUtc = now.AddHours(-2), ReportedByUser = nurse1,
-                ReportFiles = new List<LabTestReportFile> { new() { FileName = "CBC_Report_Lakshmi.txt", ContentType = "text/plain", SizeBytes = cbcReport.Length, Content = cbcReport, UploadedAtUtc = now.AddHours(-2), UploadedByUser = nurse1 } }
+                Priority = LabTestPriority.Low, OrderNo = 1, IsMandatory = true, SortOrder = 1, Status = LabTestStatus.Reported,
+                RequestedByDoctor = doc1, RequestedAtUtc = IstUtc(today.AddDays(-2), 8, 30), ReportedAtUtc = IstUtc(today.AddDays(-2), 11, 15), ReportedByUser = nurse1,
+                ReportFiles = new List<LabTestReportFile> { new() { FileName = "CBC_Report_Lakshmi.txt", ContentType = "text/plain", SizeBytes = cbcReport.Length, Content = cbcReport, UploadedAtUtc = IstUtc(today.AddDays(-2), 11, 15), UploadedByUser = nurse1 } }
+            },
+            new LabTest
+            {
+                Patient = P["P-001"], TestName = "Serum Albumin & Total Protein", Instruction = "Pre-diet nutritional marker",
+                Priority = LabTestPriority.High, OrderNo = 2, IsMandatory = false, SortOrder = 1, Status = LabTestStatus.Reported,
+                RequestedByDoctor = doc1, RequestedAtUtc = IstUtc(today.AddDays(-1), 9, 15), ReportedAtUtc = IstUtc(today.AddDays(-1), 13, 40), ReportedByUser = nurse1,
+                ReportFiles = new List<LabTestReportFile> { new() { FileName = "Albumin_Report_Lakshmi.txt", ContentType = "text/plain", SizeBytes = albuminReport.Length, Content = albuminReport, UploadedAtUtc = IstUtc(today.AddDays(-1), 13, 40), UploadedByUser = nurse1 } }
+            },
+            new LabTest
+            {
+                Patient = P["P-001"], TestName = "Liver Function Test (LFT)", Instruction = "Morning sample",
+                Priority = LabTestPriority.Low, OrderNo = 3, IsMandatory = true, SortOrder = 1, Status = LabTestStatus.Reported,
+                RequestedByDoctor = doc1, RequestedAtUtc = p1T3Order, ReportedAtUtc = p1T3Upload, ReportedByUser = nurse1,
+                ReportFiles = new List<LabTestReportFile> { new() { FileName = "LFT_Report_Lakshmi.txt", ContentType = "text/plain", SizeBytes = lftReport.Length, Content = lftReport, UploadedAtUtc = p1T3Upload, UploadedByUser = nurse1 } }
             },
             new LabTest
             {
                 Patient = P["P-001"], TestName = "Serum Electrolytes (Na/K/Cl)", Instruction = "Check before evening rounds",
-                Priority = LabTestPriority.Urgent, SortOrder = 2, Status = LabTestStatus.Pending,
-                RequestedByDoctor = doc1, RequestedAtUtc = now.AddMinutes(-90)
+                Priority = LabTestPriority.High, OrderNo = 4, IsMandatory = false, SortOrder = 2, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = p1T4Order
             },
+            // P-002 (Kiran Rao): yesterday (2 files) + today (pending)
             new LabTest
             {
                 Patient = P["P-002"], TestName = "Arterial Blood Gas (ABG)", Instruction = "Stat sample from arterial line",
-                Priority = LabTestPriority.Critical, SortOrder = 1, Status = LabTestStatus.Reported,
-                RequestedByDoctor = doc1, RequestedAtUtc = now.AddHours(-4), ReportedAtUtc = now.AddHours(-3), ReportedByUser = nurse1,
+                Priority = LabTestPriority.High, OrderNo = 1, IsMandatory = true, SortOrder = 1, Status = LabTestStatus.Reported,
+                RequestedByDoctor = doc1, RequestedAtUtc = IstUtc(today.AddDays(-1), 10, 0), ReportedAtUtc = IstUtc(today.AddDays(-1), 11, 20), ReportedByUser = nurse1,
                 ReportFiles = new List<LabTestReportFile>
                 {
-                    new() { FileName = "ABG_Report_Kiran.txt", ContentType = "text/plain", SizeBytes = abgReport.Length, Content = abgReport, UploadedAtUtc = now.AddHours(-3), UploadedByUser = nurse1 },
-                    new() { FileName = "ABG_Lactate_Kiran.txt", ContentType = "text/plain", SizeBytes = abgSummary.Length, Content = abgSummary, UploadedAtUtc = now.AddHours(-2.5), UploadedByUser = nurse1 }
+                    new() { FileName = "ABG_Report_Kiran.txt", ContentType = "text/plain", SizeBytes = abgReport.Length, Content = abgReport, UploadedAtUtc = IstUtc(today.AddDays(-1), 11, 20), UploadedByUser = nurse1 },
+                    new() { FileName = "ABG_Lactate_Kiran.txt", ContentType = "text/plain", SizeBytes = abgSummary.Length, Content = abgSummary, UploadedAtUtc = IstUtc(today.AddDays(-1), 12, 5), UploadedByUser = nurse1 }
                 }
             },
             new LabTest
             {
                 Patient = P["P-002"], TestName = "Blood Culture & Sensitivity", Instruction = "Two peripheral sites before antibiotics",
-                Priority = LabTestPriority.Critical, SortOrder = 2, Status = LabTestStatus.Pending,
-                RequestedByDoctor = doc1, RequestedAtUtc = now.AddMinutes(-45)
+                Priority = LabTestPriority.High, OrderNo = 2, IsMandatory = true, SortOrder = 2, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(35)
             },
+            // P-003 (Aisha Khan): today pending
             new LabTest
             {
-                Patient = P["P-003"], TestName = "Liver Function Test (LFT)", Instruction = null,
-                Priority = LabTestPriority.Normal, SortOrder = 1, Status = LabTestStatus.Pending,
-                RequestedByDoctor = doc1, RequestedAtUtc = now.AddMinutes(-30)
+                Patient = P["P-003"], TestName = "Lipid Profile", Instruction = null,
+                Priority = LabTestPriority.Low, OrderNo = 1, IsMandatory = false, SortOrder = 1, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(25)
             },
+            // P-007 (Fatima Sheikh): yesterday reported (empty Investigation today, visible in Lab Reports)
             new LabTest
             {
                 Patient = P["P-007"], TestName = "Complete Blood Count (CBC)", Instruction = "Routine follow-up count",
-                Priority = LabTestPriority.Normal, SortOrder = 1, Status = LabTestStatus.Reported,
-                RequestedByDoctor = doc1, RequestedAtUtc = now.AddHours(-5), ReportedAtUtc = now.AddHours(-2), ReportedByUser = nurse1,
-                ReportFiles = new List<LabTestReportFile> { new() { FileName = "CBC_Report_Fatima.txt", ContentType = "text/plain", SizeBytes = fatimaReport.Length, Content = fatimaReport, UploadedAtUtc = now.AddHours(-2), UploadedByUser = nurse1 } }
+                Priority = LabTestPriority.Low, OrderNo = 1, IsMandatory = false, SortOrder = 1, Status = LabTestStatus.Reported,
+                RequestedByDoctor = doc1, RequestedAtUtc = IstUtc(today.AddDays(-1), 8, 0), ReportedAtUtc = IstUtc(today.AddDays(-1), 11, 30), ReportedByUser = nurse1,
+                ReportFiles = new List<LabTestReportFile> { new() { FileName = "CBC_Report_Fatima.txt", ContentType = "text/plain", SizeBytes = fatimaReport.Length, Content = fatimaReport, UploadedAtUtc = IstUtc(today.AddDays(-1), 11, 30), UploadedByUser = nurse1 } }
             },
+            // P-008 (Rohan Kapoor, doc2): today pending
             new LabTest
             {
                 Patient = P["P-008"], TestName = "Renal Function Test (RFT)", Instruction = "Monitor creatinine",
-                Priority = LabTestPriority.Urgent, SortOrder = 1, Status = LabTestStatus.Pending,
-                RequestedByDoctor = doc2, RequestedAtUtc = now.AddHours(-1)
+                Priority = LabTestPriority.High, OrderNo = 1, IsMandatory = true, SortOrder = 1, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc2, RequestedAtUtc = TodayOrderTime(50)
             }
         );
 

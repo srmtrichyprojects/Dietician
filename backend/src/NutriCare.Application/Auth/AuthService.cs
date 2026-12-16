@@ -9,7 +9,6 @@ namespace NutriCare.Application.Auth;
 public interface IAuthService
 {
     Task<LoginResponse> LoginAsync(LoginRequest req, CancellationToken ct);
-    Task<LoginResponse> PatientLoginAsync(PatientLoginRequest req, CancellationToken ct);
     Task ForgotPasswordAsync(ForgotPasswordRequest req, CancellationToken ct);
     Task VerifyOtpAsync(VerifyOtpRequest req, CancellationToken ct);
     Task ResetPasswordAsync(ResetPasswordRequest req, CancellationToken ct);
@@ -43,84 +42,81 @@ public class AuthService : IAuthService
 
     public async Task<LoginResponse> LoginAsync(LoginRequest req, CancellationToken ct)
     {
-        var email = (req.Email ?? "").Trim().ToLowerInvariant();
-        if (email.Length == 0 || string.IsNullOrEmpty(req.Password))
-            throw new AppException("Enter your email and password.");
+        var identifier = (req.Identifier ?? "").Trim();
+        if (identifier.Length == 0 || string.IsNullOrEmpty(req.Password))
+            throw new AppException("Enter your Email / UHID and password.");
 
-        var user = await UsersWithWards().FirstOrDefaultAsync(u => u.Email == email, ct);
-        const string bad = "Incorrect email or password.";
-        if (user == null || !user.IsActive) throw new AppException(bad, 401);
-
-        if (user.LockoutEndUtc.HasValue && user.LockoutEndUtc > DateTime.UtcNow)
+        const string bad = "Invalid credentials.";
+        if (identifier.Contains('@'))
         {
-            var mins = (int)Math.Ceiling((user.LockoutEndUtc.Value - DateTime.UtcNow).TotalMinutes);
-            throw new AppException($"Account locked after too many failed attempts. Try again in {mins} minute(s).", 423);
-        }
+            var email = identifier.ToLowerInvariant();
+            var user = await UsersWithWards().FirstOrDefaultAsync(u => u.Email == email, ct);
+            if (user == null || !user.IsActive) throw new AppException(bad, 401);
 
-        if (!_hasher.Verify(req.Password, user.PasswordHash))
-        {
-            user.FailedLoginAttempts++;
-            if (user.FailedLoginAttempts >= MaxAttempts)
+            if (user.LockoutEndUtc.HasValue && user.LockoutEndUtc > DateTime.UtcNow)
             {
-                user.LockoutEndUtc = DateTime.UtcNow.Add(LockFor);
-                user.FailedLoginAttempts = 0;
+                var mins = (int)Math.Ceiling((user.LockoutEndUtc.Value - DateTime.UtcNow).TotalMinutes);
+                throw new AppException($"Account locked after too many failed attempts. Try again in {mins} minute(s).", 423);
             }
-            await _audit.LogAsync("LoginFailed", email, actor: user, ct: ct);
-            await _db.SaveChangesAsync(ct);
-            throw new AppException(bad, 401);
-        }
 
-        user.FailedLoginAttempts = 0;
-        user.LockoutEndUtc = null;
-        user.LastLoginUtc = DateTime.UtcNow;
-        await _audit.LogAsync("Login", email, actor: user, ct: ct);
-        await _db.SaveChangesAsync(ct);
-
-        var (token, exp) = _tokens.Create(user);
-        return new LoginResponse(token, exp, ToDto(user));
-    }
-
-    public async Task<LoginResponse> PatientLoginAsync(PatientLoginRequest req, CancellationToken ct)
-    {
-        var uhid = (req.Uhid ?? "").Trim();
-        var dobRaw = (req.DateOfBirth ?? "").Trim();
-        if (uhid.Length == 0 || dobRaw.Length == 0)
-            throw new AppException("Enter your UHID and date of birth.");
-
-        const string bad = "UHID or date of birth is incorrect";
-        var patient = await _db.Patients.FirstOrDefaultAsync(p => p.Uhid.ToLower() == uhid.ToLower(), ct);
-        if (patient == null || !patient.IsAdmitted)
-            throw new AppException(bad, 401);
-
-        if (patient.LockoutEndUtc.HasValue && patient.LockoutEndUtc > DateTime.UtcNow)
-        {
-            var mins = (int)Math.Ceiling((patient.LockoutEndUtc.Value - DateTime.UtcNow).TotalMinutes);
-            throw new AppException($"Too many failed attempts. Try again in {mins} minute(s).", 423);
-        }
-
-        if (!DateOnly.TryParse(dobRaw, out var dob) || patient.DateOfBirth != dob)
-        {
-            patient.FailedLoginAttempts++;
-            if (patient.FailedLoginAttempts >= MaxAttempts)
+            if (!_hasher.Verify(req.Password, user.PasswordHash))
             {
-                patient.LockoutEndUtc = DateTime.UtcNow.Add(LockFor);
-                patient.FailedLoginAttempts = 0;
+                user.FailedLoginAttempts++;
+                if (user.FailedLoginAttempts >= MaxAttempts)
+                {
+                    user.LockoutEndUtc = DateTime.UtcNow.Add(LockFor);
+                    user.FailedLoginAttempts = 0;
+                }
+                await _audit.LogAsync("LoginFailed", email, actor: user, ct: ct);
+                await _db.SaveChangesAsync(ct);
+                throw new AppException(bad, 401);
             }
-            await _audit.LogAsync("PatientLoginFailed", patient.Uhid, ct: ct, patientActor: patient);
+
+            user.FailedLoginAttempts = 0;
+            user.LockoutEndUtc = null;
+            user.LastLoginUtc = DateTime.UtcNow;
+            await _audit.LogAsync("Login", email, actor: user, ct: ct);
             await _db.SaveChangesAsync(ct);
-            throw new AppException(bad, 401);
+
+            var (token, exp) = _tokens.Create(user);
+            return new LoginResponse(token, exp, ToDto(user));
         }
+        else
+        {
+            var patient = await _db.Patients.FirstOrDefaultAsync(p => p.Uhid.ToLower() == identifier.ToLower(), ct);
+            if (patient == null || !patient.IsAdmitted)
+                throw new AppException(bad, 401);
 
-        patient.FailedLoginAttempts = 0;
-        patient.LockoutEndUtc = null;
-        patient.LastLoginUtc = DateTime.UtcNow;
-        await _audit.LogAsync("Patient logged in", patient.Uhid, ct: ct, patientActor: patient);
-        await _db.SaveChangesAsync(ct);
+            if (patient.LockoutEndUtc.HasValue && patient.LockoutEndUtc > DateTime.UtcNow)
+            {
+                var mins = (int)Math.Ceiling((patient.LockoutEndUtc.Value - DateTime.UtcNow).TotalMinutes);
+                throw new AppException($"Account locked after too many failed attempts. Try again in {mins} minute(s).", 423);
+            }
 
-        var (token, exp) = _tokens.CreatePatient(patient);
-        var dto = new UserDto(patient.Id, patient.Name, "", UserRole.Patient.ToString(), patient.Initials,
-            patient.Uhid, patient.Uhid, patient.IpNo, "", false, new List<WardDto>());
-        return new LoginResponse(token, exp, dto);
+            if (string.IsNullOrEmpty(patient.PasswordHash) || !_hasher.Verify(req.Password, patient.PasswordHash))
+            {
+                patient.FailedLoginAttempts++;
+                if (patient.FailedLoginAttempts >= MaxAttempts)
+                {
+                    patient.LockoutEndUtc = DateTime.UtcNow.Add(LockFor);
+                    patient.FailedLoginAttempts = 0;
+                }
+                await _audit.LogAsync("PatientLoginFailed", patient.Uhid, ct: ct, patientActor: patient);
+                await _db.SaveChangesAsync(ct);
+                throw new AppException(bad, 401);
+            }
+
+            patient.FailedLoginAttempts = 0;
+            patient.LockoutEndUtc = null;
+            patient.LastLoginUtc = DateTime.UtcNow;
+            await _audit.LogAsync("Patient logged in", patient.Uhid, ct: ct, patientActor: patient);
+            await _db.SaveChangesAsync(ct);
+
+            var (token, exp) = _tokens.CreatePatient(patient);
+            var dto = new UserDto(patient.Id, patient.Name, "", UserRole.Patient.ToString(), patient.Initials,
+                patient.Uhid, patient.Uhid, patient.IpNo, "", false, new List<WardDto>());
+            return new LoginResponse(token, exp, dto);
+        }
     }
 
     public async Task ForgotPasswordAsync(ForgotPasswordRequest req, CancellationToken ct)

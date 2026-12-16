@@ -11,8 +11,7 @@ export class ApiService {
   private u = (p: string) => `${API_URL}/${p}`;
 
   // auth
-  login(email: string, password: string) { return this.http.post<M.LoginResponse>(this.u('auth/login'), { email, password }); }
-  patientLogin(uhid: string, dateOfBirth: string) { return this.http.post<M.LoginResponse>(this.u('auth/patient-login'), { uhid, dateOfBirth }); }
+  login(identifier: string, password: string) { return this.http.post<M.LoginResponse>(this.u('auth/login'), { identifier, password }); }
   forgotPassword(email: string) { return this.http.post(this.u('auth/forgot-password'), { email }); }
   verifyOtp(email: string, otp: string) { return this.http.post(this.u('auth/verify-otp'), { email, otp }); }
   resetPassword(email: string, otp: string, newPassword: string) { return this.http.post(this.u('auth/reset-password'), { email, otp, newPassword }); }
@@ -46,8 +45,8 @@ export class ApiService {
   saveDay(orderId: number, dayNumber: number, items: M.PlanItemInput[]) {
     return this.http.post(this.u(`workflow/orders/${orderId}/day`), { dayNumber, items });
   }
-  revisePlan(orderId: number, items: M.PlanItemInput[]) {
-    return this.http.post(this.u(`workflow/orders/${orderId}/revise`), { items });
+  revisePlan(orderId: number, items: M.PlanItemInput[], assessmentJson?: string) {
+    return this.http.post(this.u(`workflow/orders/${orderId}/revise`), { items, assessmentJson: assessmentJson ?? null });
   }
   freeze(orderId: number) { return this.http.post(this.u(`workflow/orders/${orderId}/freeze`), {}); }
   confirm(orderId: number, accept: boolean, reason?: string) { return this.http.post(this.u('workflow/confirm'), { orderId, accept, reason: reason ?? null }); }
@@ -82,6 +81,7 @@ export class ApiService {
   query(id: number) { return this.http.get<M.QueryDetail>(this.u(`queries/${id}`)); }
   createQuery(body: { patientId?: number | null; wardId?: number | null; toRole: M.Role; text: string }) { return this.http.post<M.QueryDetail>(this.u('queries'), body); }
   replyQuery(id: number, text: string) { return this.http.post<M.QueryDetail>(this.u(`queries/${id}/reply`), { text }); }
+  resolveQuery(id: number) { return this.http.post<M.QueryDetail>(this.u(`queries/${id}/resolve`), {}); }
 
   // history
   history(search?: string, from?: string, to?: string): Observable<M.HistoryRow[]> {
@@ -111,6 +111,9 @@ export class ApiService {
   }
   downloadLabReport(fileId: number) {
     return this.http.get(this.u(`lab-tests/reports/${fileId}/download`), { responseType: 'blob' });
+  }
+  downloadLabReportsZip(patientId: number) {
+    return this.http.get(this.u(`doctor/patients/${patientId}/lab-reports/files.zip`), { responseType: 'blob' });
   }
 
   // admin

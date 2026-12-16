@@ -11,7 +11,7 @@ public record PlanItemInput(MealSlot Slot, int? FoodItemId, string FoodName, dec
 public record SavePlanRequest(int OrderId, List<PlanItemInput> Items, string? AssessmentJson, bool SendToNurse = true, PlanningMode? PlanningMode = null);
 public record SetPlanningModeRequest(PlanningMode PlanningMode);
 public record SaveDayRequest(int DayNumber, List<PlanItemInput> Items);
-public record RevisePlanRequest(List<PlanItemInput> Items);
+public record RevisePlanRequest(List<PlanItemInput> Items, string? AssessmentJson = null);
 public record ConfirmRequest(int OrderId, bool Accept, string? Reason = null);
 public record ConsumptionRequest(int MealId, ConsumptionResponse Response, string? Reason);
 public record CreateMealFeedbackRequest(int MealId, string Rating, string? Comment);
@@ -187,7 +187,13 @@ public class WorkflowService : IWorkflowService
     {
         var o = await OrderAsync(req.OrderId, ct);
         if (o.Frozen) throw new AppException("This chart is already frozen.");
-        if (req.PlanningMode.HasValue) o.PlanningMode = req.PlanningMode.Value;
+        if (req.PlanningMode.HasValue && req.PlanningMode.Value != o.PlanningMode)
+        {
+            if (o.ChartPrescribed) throw new AppException("Planning mode is locked after the chart is first saved.");
+            if (req.PlanningMode.Value == PlanningMode.FullDuration && OrderRules.IsIcuOrPostSurgery(o))
+                throw new AppException("ICU and Post Surgery patients are planned Day by day.");
+            o.PlanningMode = req.PlanningMode.Value;
+        }
 
         var draft = !req.SendToNurse && (o.Mode == FeedingMode.Oral || o.Mode == FeedingMode.Npo);
         var maxDay = Math.Max(1, o.Days);
@@ -221,9 +227,11 @@ public class WorkflowService : IWorkflowService
     public async Task SetPlanningModeAsync(int orderId, PlanningMode mode, CancellationToken ct)
     {
         var o = await OrderAsync(orderId, ct);
-        if (o.Frozen) throw new AppException("Planning mode cannot be changed after the chart is frozen.");
+        if (o.Frozen || o.ChartPrescribed) throw new AppException("Planning mode is locked after the chart is first saved.");
         if (!Enum.IsDefined(mode) || mode == 0) throw new AppException("Invalid planning mode.");
         if (o.PlanningMode == mode) return;
+        if (mode == PlanningMode.FullDuration && OrderRules.IsIcuOrPostSurgery(o))
+            throw new AppException("ICU and Post Surgery patients are planned Day by day.");
         o.PlanningMode = mode;
         await _db.SaveChangesAsync(ct);
     }
@@ -232,10 +240,10 @@ public class WorkflowService : IWorkflowService
         string.Join(";", xs.OrderBy(x => x.FoodItemId ?? 0).ThenBy(x => x.FoodName).Select(x =>
             $"{x.FoodItemId?.ToString() ?? ""}|{x.FoodName.Trim()}|{x.Qty:0.##}|{x.Unit.Trim()}|{x.Cal}|{x.Instr.Trim()}"));
 
-    private static string LockedSlotError(int day, MealSlot slot, MealStage stage) =>
-        stage == MealStage.Prepared
-            ? $"Day {day} {Labels.Slot(slot)} is locked because kitchen started preparing it."
-            : $"Day {day} {Labels.Slot(slot)} is already dispatched and cannot be modified.";
+    private static string LockedSlotError(int day, MealSlot slot, MealTracking? meal) =>
+        meal != null && meal.Stage >= MealStage.Dispatched
+            ? $"Day {day} {Labels.Slot(slot)} is already dispatched and cannot be modified."
+            : $"Day {day} {Labels.Slot(slot)} was sent to the kitchen more than {OrderRules.EditWindowMinutes} minutes ago. Editing is locked.";
 
     public async Task SaveDayAsync(int orderId, SaveDayRequest req, CancellationToken ct)
     {
@@ -247,46 +255,55 @@ public class WorkflowService : IWorkflowService
         if (req.DayNumber < 1 || req.DayNumber > maxDay)
             throw new AppException($"Day number must be between 1 and {maxDay}.");
 
+        var now = DateTime.UtcNow;
         var currentDay = OrderRules.CurrentDayNumber(o, OrderRules.Today());
         if (currentDay == null || req.DayNumber < currentDay.Value)
             throw new AppException("Past days cannot be edited after the chart is frozen.");
         if (req.Items == null || req.Items.Count == 0)
             throw new AppException($"Add at least one meal item for Day {req.DayNumber}.");
+        if (req.Items.Any(i => i.Quantity <= 0))
+            throw new AppException("Every menu item needs a quantity greater than 0.");
 
-        var lockedBySlot = o.Meals
-            .Where(m => m.Day == req.DayNumber && m.Stage >= MealStage.Prepared)
-            .ToDictionary(m => m.Slot, m => m.Stage);
+        // meals of this day that can no longer be edited (dispatched, or more than 10 minutes since they were sent to the kitchen)
+        var lockedMeals = o.Meals.Where(m => m.Day == req.DayNumber && OrderRules.IsMealLocked(m, now)).ToDictionary(m => m.Slot);
 
         var dayInputs = req.Items.Select(i => i with { DayNumber = req.DayNumber }).ToList();
         var oldBySlot = o.PlanItems.Where(i => i.DayNumber == req.DayNumber).GroupBy(i => i.Slot).ToDictionary(g => g.Key, g => g.ToList());
         var newBySlot = dayInputs.GroupBy(i => i.Slot).ToDictionary(g => g.Key, g => g.ToList());
-        foreach (var (slot, stage) in lockedBySlot)
-        {
-            var oldSig = oldBySlot.TryGetValue(slot, out var ox)
-                ? SlotSig(ox.Select(i => (i.FoodItemId, i.FoodName, i.Quantity, i.Unit, i.Calories, i.Instruction)))
-                : "";
-            var newSig = newBySlot.TryGetValue(slot, out var nx)
-                ? SlotSig(nx.Select(i => (i.FoodItemId, i.FoodName ?? "", i.Quantity, string.IsNullOrWhiteSpace(i.Unit) ? "serving" : i.Unit, i.Calories, i.Instruction ?? "")))
-                : "";
-            if (oldSig != newSig)
-                throw new AppException(LockedSlotError(req.DayNumber, slot, stage));
-        }
+
+        string OldSig(MealSlot slot) => oldBySlot.TryGetValue(slot, out var ox)
+            ? SlotSig(ox.Select(i => (i.FoodItemId, i.FoodName, i.Quantity, i.Unit, i.Calories, i.Instruction)))
+            : "";
+        string NewSig(MealSlot slot) => newBySlot.TryGetValue(slot, out var nx)
+            ? SlotSig(nx.Select(i => (i.FoodItemId, i.FoodName ?? "", i.Quantity, string.IsNullOrWhiteSpace(i.Unit) ? "serving" : i.Unit, i.Calories, i.Instruction ?? "")))
+            : "";
+
+        foreach (var (slot, meal) in lockedMeals)
+            if (OldSig(slot) != NewSig(slot))
+                throw new AppException(LockedSlotError(req.DayNumber, slot, meal));
 
         var oldSnapshots = o.PlanItems.Where(x => x.FoodItemId.HasValue).GroupBy(x => x.FoodItemId!.Value).ToDictionary(g => g.Key, g => g.First());
-        var editableOld = o.PlanItems.Where(i => i.DayNumber == req.DayNumber && !lockedBySlot.ContainsKey(i.Slot)).ToList();
+        var editableOld = o.PlanItems.Where(i => i.DayNumber == req.DayNumber && !lockedMeals.ContainsKey(i.Slot)).ToList();
         _db.MealPlanItems.RemoveRange(editableOld);
         foreach (var it in editableOld) o.PlanItems.Remove(it);
 
-        var editableInputs = dayInputs.Where(i => !lockedBySlot.ContainsKey(i.Slot)).ToList();
+        var editableInputs = dayInputs.Where(i => !lockedMeals.ContainsKey(i.Slot)).ToList();
         await AddPlanItemsAsync(o, editableInputs, oldSnapshots, ct);
 
-        var editableMeals = o.Meals.Where(m => m.Day == req.DayNumber && !lockedBySlot.ContainsKey(m.Slot)).ToList();
-        _db.MealTrackings.RemoveRange(editableMeals);
-        foreach (var m in editableMeals) o.Meals.Remove(m);
-        foreach (var slot in OrderRules.SlotsForDay(o, req.DayNumber))
+        // update meal rows in place (keeps prepared / dispatched progress); new slots are sent to the kitchen now
+        var editableSlots = newBySlot.Keys.Where(s => !lockedMeals.ContainsKey(s)).ToHashSet();
+        foreach (var m in o.Meals.Where(m => m.Day == req.DayNumber && !lockedMeals.ContainsKey(m.Slot) && !editableSlots.Contains(m.Slot)).ToList())
         {
-            if (!lockedBySlot.ContainsKey(slot))
-                o.Meals.Add(new MealTracking { Day = req.DayNumber, Slot = slot });
+            _db.MealTrackings.Remove(m);
+            o.Meals.Remove(m);
+        }
+        foreach (var slot in editableSlots)
+        {
+            var existing = o.Meals.FirstOrDefault(m => m.Day == req.DayNumber && m.Slot == slot);
+            if (existing == null)
+                o.Meals.Add(new MealTracking { Day = req.DayNumber, Slot = slot, SentToKitchenAtUtc = OrderRules.ReleaseTimeUtc(o, req.DayNumber, now) });
+            else if (OldSig(slot) != NewSig(slot))
+                existing.IsRevised = true;
         }
 
         var msg = $"Day {req.DayNumber} diet plan added for {o.Patient.Name} ({o.Patient.Uhid})";
@@ -305,11 +322,14 @@ public class WorkflowService : IWorkflowService
                 i.FoodName, i.Quantity, i.Unit, i.Calories, i.Instruction
             }));
 
+    /// <summary>Revise = edit the assessment fields and / or the menu of an already saved chart. Works at every status:
+    /// before the freeze it only updates the chart (status and nurse confirmation stay as they are); after the freeze
+    /// each meal slot can be edited until 10 minutes after it was sent to the kitchen.</summary>
     public async Task RevisePlanAsync(int orderId, RevisePlanRequest req, CancellationToken ct)
     {
         var o = await OrderAsync(orderId, ct);
-        if (!o.Frozen) throw new AppException("Only frozen charts can be revised.");
         if (o.Mode == FeedingMode.Npo) throw new AppException("NPO instructions cannot be revised here.");
+        if (!o.ChartPrescribed) throw new AppException("Save the chart first. Revise is available after the first save.");
 
         var maxDay = Math.Max(1, o.Days);
         var inputs = req.Items ?? new();
@@ -318,15 +338,33 @@ public class WorkflowService : IWorkflowService
         if (inputs.Any(i => i.Quantity <= 0))
             throw new AppException("Every menu item needs a quantity greater than 0.");
 
+        var assessChanged = !string.IsNullOrWhiteSpace(req.AssessmentJson) && req.AssessmentJson != o.AssessmentJson;
+
+        // ── before the freeze: update the chart in place, nothing else changes ──
+        if (!o.Frozen)
+        {
+            if (o.Mode == FeedingMode.Oral && o.Confirmation == ConfirmationStatus.Declined)
+                throw new AppException("The patient declined the category. Send the revised chart to the nurse instead.");
+            var snapshots = o.PlanItems.Where(x => x.FoodItemId.HasValue).GroupBy(x => x.FoodItemId!.Value).ToDictionary(g => g.Key, g => g.First());
+            _db.MealPlanItems.RemoveRange(o.PlanItems);
+            o.PlanItems.Clear();
+            await AddPlanItemsAsync(o, inputs, snapshots, ct);
+            ValidateRequiredDays(o, o.PlanItems);
+            if (assessChanged) o.AssessmentJson = req.AssessmentJson!;
+            Notify.ToRole(_db, UserRole.Nurse, "Diet chart revised", $"{o.Patient.Name} ({o.Patient.Uhid}) · {Labels.Summary(o)}", "order", o.Id, o.Patient.WardId);
+            await _audit.LogAsync("ChartRevisedBeforeFreeze", $"{o.Patient.Uhid}: {Labels.Summary(o)}", o.PatientId, o.Patient.Uhid, ct: ct);
+            await _db.SaveChangesAsync(ct);
+            return;
+        }
+
+        // ── after the freeze: slot by slot, 10 minute window ──
+        var now = DateTime.UtcNow;
         var today = OrderRules.Today();
         var currentDay = OrderRules.CurrentDayNumber(o, today)
             ?? throw new AppException("This order has no active or future days remaining to revise.");
 
-        var lockedMealStages = o.Meals
-            .Where(m => m.Stage >= MealStage.Prepared)
-            .ToDictionary(m => (m.Day, m.Slot), m => m.Stage);
-
-        bool IsLockedSlot(int d, MealSlot sl) => d < currentDay || lockedMealStages.ContainsKey((d, sl));
+        bool IsLockedSlot(int d, MealSlot sl) =>
+            d < currentDay || OrderRules.IsMealLocked(o.Meals.FirstOrDefault(m => m.Day == d && m.Slot == sl), now);
 
         var oldBySlot = o.PlanItems.GroupBy(i => (i.DayNumber, i.Slot)).ToDictionary(g => g.Key, g => g.ToList());
         var newBySlot = inputs.GroupBy(i => (i.DayNumber, i.Slot)).ToDictionary(g => g.Key, g => g.ToList());
@@ -344,13 +382,23 @@ public class WorkflowService : IWorkflowService
             if (oldSig == newSig) continue;
             if (k.Item1 < currentDay)
                 throw new AppException($"Day {k.Item1} {Labels.Slot(k.Item2)} is a past day and cannot be revised.");
-            if (lockedMealStages.TryGetValue(k, out var st))
-                throw new AppException(LockedSlotError(k.Item1, k.Item2, st));
+            if (IsLockedSlot(k.Item1, k.Item2))
+                throw new AppException(LockedSlotError(k.Item1, k.Item2, o.Meals.FirstOrDefault(m => m.Day == k.Item1 && m.Slot == k.Item2)));
             changedPairs.Add(k);
         }
 
+        if (changedPairs.Count == 0 && !assessChanged)
+            throw new AppException("No changes made to any editable field or meal slot.");
+
+        if (assessChanged) o.AssessmentJson = req.AssessmentJson!;
+
+        // fields-only revision: no menu change, so no new plan version and nothing for the kitchen
         if (changedPairs.Count == 0)
-            throw new AppException("No changes made to any editable meal slot.");
+        {
+            await _audit.LogAsync("Dietitian fields revised", $"{o.Patient.Uhid}: {Labels.Summary(o)}", o.PatientId, o.Patient.Uhid, ct: ct);
+            await _db.SaveChangesAsync(ct);
+            return;
+        }
 
         var oldSnapshots = o.PlanItems.Where(x => x.FoodItemId.HasValue).GroupBy(x => x.FoodItemId!.Value).ToDictionary(g => g.Key, g => g.First());
         var prevSnapshotJson = SerializeSnapshot(o.PlanItems);
@@ -386,7 +434,7 @@ public class WorkflowService : IWorkflowService
                 if (meal != null)
                     meal.IsRevised = true;
                 else
-                    o.Meals.Add(new MealTracking { Day = day, Slot = slot, IsRevised = true });
+                    o.Meals.Add(new MealTracking { Day = day, Slot = slot, IsRevised = true, SentToKitchenAtUtc = OrderRules.ReleaseTimeUtc(o, day, now) });
             }
             else if (meal != null)
             {
@@ -412,7 +460,7 @@ public class WorkflowService : IWorkflowService
             ChangedSlots = changedSummary
         });
 
-        var msg = $"Diet plan revised for {o.Patient.Name} ({o.Patient.Uhid}) – {changedSummary}";
+        var msg = $"Meal updated for {o.Patient.Name} ({o.Patient.Uhid}) – {changedSummary}";
         Notify.ToRole(_db, UserRole.Nurse, msg, Labels.Summary(o), "order", o.Id, o.Patient.WardId);
         Notify.ToRole(_db, UserRole.Kitchen, msg, Labels.Summary(o), "order", o.Id);
         await _audit.LogAsync($"Diet plan revised (v{o.CurrentVersion})", $"{o.Patient.Uhid}: {changedSummary}", o.PatientId, o.Patient.Uhid, ct: ct);
@@ -430,12 +478,15 @@ public class WorkflowService : IWorkflowService
 
         ValidateRequiredDays(o, o.PlanItems);
 
+        var frozenAt = DateTime.UtcNow;
         o.Frozen = true;
-        o.FrozenAtUtc = DateTime.UtcNow;
+        o.FrozenAtUtc = frozenAt;
 
+        // every meal is "sent to the kitchen" at the freeze (today) or when its date starts (later days of a full-duration plan);
+        // the dietitian can edit it for 10 minutes after that moment
         foreach (var day in Enumerable.Range(1, o.Days))
             foreach (var slot in OrderRules.SlotsForDay(o, day))
-                o.Meals.Add(new MealTracking { Day = day, Slot = slot });
+                o.Meals.Add(new MealTracking { Day = day, Slot = slot, SentToKitchenAtUtc = OrderRules.ReleaseTimeUtc(o, day, frozenAt) });
         Notify.ToRole(_db, UserRole.Kitchen, "Chart sent to kitchen", $"{o.Patient.Name} · {Labels.Summary(o)}", "order", o.Id);
         await _audit.LogAsync("ChartFrozen", $"{o.Patient.Uhid}: sent to kitchen", o.PatientId, o.Patient.Uhid, ct: ct);
         await _db.SaveChangesAsync(ct);

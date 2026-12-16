@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
 import { ConfirmService } from '../../core/confirm.service';
@@ -47,9 +47,8 @@ function addDaysLabel(isoDate: string, offset: number): string {
           <p class="text-sm text-slate-500 mt-0.5">{{ listView() === 'status' ? "Today's meal-wise status of every frozen chart" : 'Pick a patient to prescribe the diet chart' }}</p>
         </div>
         @if (listView() === 'patients') {
-        <div class="flex items-end gap-3 flex-wrap">
-          <div class="flex flex-col gap-1"><span class="text-xs font-semibold text-slate-400">Ward</span>
-            <app-ward-select [(value)]="ward" [wards]="wards()" /></div>
+        <div class="flex items-end gap-3 flex-wrap max-w-full">
+          <app-ward-select [(department)]="department" [(ward)]="ward" [wards]="wards()" />
           <label class="flex flex-col gap-1"><span class="text-xs font-semibold text-slate-400">Diet Type</span>
             <select class="input" name="mode" [ngModel]="mode()" (ngModelChange)="mode.set($event)">@for (m of modes; track m) { <option [value]="m">{{ m }}</option> }</select></label>
           <label class="flex flex-col gap-1"><span class="text-xs font-semibold text-slate-400">Status</span>
@@ -132,7 +131,7 @@ function addDaysLabel(isoDate: string, offset: number): string {
         <div class="flex flex-col gap-5 min-w-0">
           <!-- 1 doctor's order -->
           <section class="card p-5">
-            <h2 class="font-semibold text-slate-800 mb-3">Doctor's Review <span class="text-xs font-normal text-slate-400">(read-only)</span></h2>
+            <h2 class="font-semibold text-slate-800 mb-3">Doctor's Review</h2>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
               <div><p class="text-xs text-slate-400">Patient type</p><p class="font-semibold text-slate-800">{{ chart()!.patientType }}</p></div>
               <div><p class="text-xs text-slate-400">Feeding mode</p><p class="font-semibold text-slate-800">{{ chart()!.modeLabel }}</p></div>
@@ -146,7 +145,7 @@ function addDaysLabel(isoDate: string, offset: number): string {
 
           <!-- 1b lab records -->
           <section class="card p-5">
-            <h2 class="font-semibold text-slate-800 mb-3">Lab Records <span class="text-xs font-normal text-slate-400">(read-only)</span></h2>
+            <h2 class="font-semibold text-slate-800 mb-3">Lab Records</h2>
             @if (sortedLabTests().length === 0) {
               <p class="text-sm text-slate-400">No lab tests requested</p>
             } @else {
@@ -159,7 +158,7 @@ function addDaysLabel(isoDate: string, offset: number): string {
                     @for (t of sortedLabTests(); track t.id) {
                       <tr class="hover:bg-slate-50 transition-colors">
                         <td class="px-4 py-3 font-mono text-slate-600 whitespace-nowrap">{{ t.sortOrder }}</td>
-                        <td class="px-4 py-3 font-semibold text-slate-800">{{ t.testName }}</td>
+                        <td class="px-4 py-3 font-semibold text-slate-800">{{ t.testName }}@if (t.isMandatory) {<span class="text-red-600">*</span>}</td>
                         <td class="px-4 py-3 text-slate-600">{{ t.instruction || '—' }}</td>
                         <td class="px-4 py-3 whitespace-nowrap"><span class="chip" [class]="priorityChip(t.priority)">{{ t.priority }}</span></td>
                         <td class="px-4 py-3 whitespace-nowrap"><span class="chip" [class]="t.status === 'Reported' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'">{{ t.status }}</span></td>
@@ -248,18 +247,18 @@ function addDaysLabel(isoDate: string, offset: number): string {
               <div class="flex items-center justify-between gap-3 flex-wrap">
                 <div class="flex items-center gap-2">
                   <h2 class="font-semibold text-slate-800">Menu Plan</h2>
-                  <span class="chip bg-slate-100 text-slate-700 border-slate-200 text-xs">v{{ chart()!.currentVersion }}</span>
                   <span class="text-xs bg-emerald-100 text-emerald-700 font-bold px-2 py-0.5 rounded-full">Day {{ selectedDay() }} · {{ dayKcal() }} kcal</span>
                 </div>
                 <div class="flex items-center gap-3 flex-wrap">
                   <div class="flex items-center gap-2">
                     <span class="text-xs font-semibold text-slate-500">Planning mode</span>
-                    <select class="input py-1.5 text-sm" name="planningMode" [ngModel]="planningMode()" [disabled]="o.frozen || busy()" (ngModelChange)="changePlanningMode($event)">
-                      <option value="FullDuration">Full duration</option>
+                    <select class="input py-1.5 text-sm" name="planningMode" [ngModel]="planningMode()" [disabled]="o.frozen || o.chartPrescribed || busy()" (ngModelChange)="changePlanningMode($event)"
+                      [title]="o.chartPrescribed ? 'Planning mode is locked after the first save' : dayByDayOnly() ? 'ICU and Post Surgery patients are planned day by day' : ''">
+                      <option value="FullDuration" [disabled]="dayByDayOnly()">Full duration</option>
                       <option value="DayByDay">Day by day</option>
                     </select>
                   </div>
-                  @if (planningMode() === 'FullDuration' && !locked() && chart()!.days > 1) {
+                  @if (planningMode() === 'FullDuration' && !o.chartPrescribed && !locked() && chart()!.days > 1) {
                     <button type="button" class="btn-outline py-1.5 px-3 text-xs" [disabled]="busy()" (click)="copyDay1ToAll()">Copy Day 1 to all days</button>
                   }
                   <span class="text-xs text-slate-400">Total plan: {{ totalKcal() }} kcal</span>
@@ -285,8 +284,10 @@ function addDaysLabel(isoDate: string, offset: number): string {
                   <div class="px-4 py-2.5 bg-slate-50 flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2">
                       <span class="font-semibold text-sm text-slate-800">{{ b.slot }} <span class="text-xs font-normal text-slate-400">· {{ b.time }}</span></span>
-                      @if (lockedSlot && (revising() || (o.frozen && planningMode() === 'DayByDay' && canEditDay(selectedDay())))) {
-                        <span class="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5">{{ slotLockHint(selectedDay(), b.slot) }}</span>
+                      @if (slotLockHint(selectedDay(), b.slot); as lh) {
+                        <span class="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5 flex items-center gap-1">🔒 {{ lh }}</span>
+                      } @else if (slotEditHint(selectedDay(), b.slot); as eh) {
+                        <span class="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-full px-2 py-0.5">{{ eh }}</span>
                       }
                     </div>
                     @if (!lockedSlot) {
@@ -327,7 +328,7 @@ function addDaysLabel(isoDate: string, offset: number): string {
                 </div>
               }
               </fieldset>
-              @if (o.frozen && !revising() && planningMode() === 'DayByDay' && canEditDay(selectedDay())) {
+              @if (o.frozen && !revising() && planningMode() === 'DayByDay' && dayUnplanned(selectedDay()) && canEditDay(selectedDay())) {
                 <div class="flex justify-end pt-1">
                   <button type="button" class="btn-primary" [disabled]="busy()" (click)="saveDay(selectedDay())">Save day</button>
                 </div>
@@ -360,27 +361,26 @@ function addDaysLabel(isoDate: string, offset: number): string {
         <div class="flex items-center justify-end gap-3 pb-6">
           <button type="button" class="btn-outline" (click)="openPreview()">Preview</button>
           @switch (action()) {
-            @case ('freezed') {
-              <span class="chip bg-slate-100 text-slate-500 border-slate-200 text-sm px-4 py-2">Freezed · Sent to kitchen</span>
-              @if (o.mode !== 'Npo') {
-                @if (!revising()) {
-                  <button type="button" class="btn-outline" [disabled]="busy() || o.currentDay == null" [title]="o.currentDay == null ? 'Past order cannot be revised' : ''" (click)="startRevise()">Revise plan</button>
-                } @else {
-                  <button type="button" class="btn-outline" [disabled]="busy()" (click)="cancelRevise()">Cancel</button>
-                  <button type="button" class="btn-primary" [disabled]="busy()" (click)="saveRevision()">Save revision</button>
-                }
-              }
-            }
-            @case ('waiting') { <button type="button" class="btn-primary" disabled>Sent to Nurse · Awaiting nurse reply</button> }
             @case ('send') {
               <button type="button" class="btn-outline" [disabled]="busy()" (click)="save(false)">Save draft</button>
               <button type="button" class="btn-primary" [disabled]="busy()" (click)="save(true)">Send to Nurse</button>
             }
             @case ('resend') { <button type="button" class="btn-primary" [disabled]="busy()" (click)="save(true)">Send revised chart to Nurse</button> }
             @case ('save') { <button type="button" class="btn-primary" [disabled]="busy()" (click)="save(false)">Save Plan</button> }
-            @case ('freeze') {
-              @if (o.mode !== 'Oral') { <button type="button" class="btn-outline" [disabled]="busy()" (click)="save(false)">Save changes</button> }
-              <button type="button" class="btn-primary" [disabled]="busy()" (click)="freeze()">{{ o.mode === 'Npo' ? 'Freeze & Notify Nurse' : 'Freeze & Send to Kitchen' }}</button>
+            @default {
+              @if (action() === 'freezed') { <span class="chip bg-slate-100 text-slate-500 border-slate-200 text-sm px-4 py-2">Freezed · Sent to kitchen</span> }
+              @if (action() === 'waiting' && !revising()) { <button type="button" class="btn-primary" disabled>Sent to Nurse · Awaiting nurse reply</button> }
+              @if (canRevise()) {
+                @if (!revising()) {
+                  <button type="button" class="btn-outline" [disabled]="busy() || (o.frozen && o.currentDay == null)" [title]="o.frozen && o.currentDay == null ? 'Past order cannot be revised' : 'Edit the fields and the menu'" (click)="startRevise()">Revise</button>
+                } @else {
+                  <button type="button" class="btn-outline" [disabled]="busy()" (click)="cancelRevise()">Cancel</button>
+                  <button type="button" class="btn-primary" [disabled]="busy()" (click)="saveRevision()">Save revision</button>
+                }
+              }
+              @if (action() === 'freeze' && !revising()) {
+                <button type="button" class="btn-primary" [disabled]="busy()" (click)="freeze()">{{ o.mode === 'Npo' ? 'Freeze & Notify Nurse' : 'Freeze & Send to Kitchen' }}</button>
+              }
             }
           }
         </div>
@@ -430,19 +430,19 @@ export class DietPlanningComponent {
   listView = computed<'patients' | 'status'>(() => this.list() === 'status' ? 'status' : 'patients');
 
   // picker
-  ward = signal('all'); mode = signal('All'); status = signal('All'); q = signal('');
+  department = signal('all'); ward = signal('all'); mode = signal('All'); status = signal('All'); q = signal('');
   patients = signal<Patient[]>([]);
   wards = signal<Ward[]>([]);
   foods = signal<Food[]>([]);
   loaded = signal(false);
-  filtered = computed(() => applyFilters(this.patients(), this.ward(), this.mode(), this.status(), this.q()));
+  filtered = computed(() => applyFilters(this.patients(), this.department(), this.ward(), this.mode(), this.status(), this.q()));
 
   // selected patient
   sel = computed(() => { const id = this.patient(); return id ? this.patients().find(p => String(p.id) === id && p.order) ?? null : null; });
   chart = signal<Chart | null>(null);
   labTests = signal<LabTest[]>([]);
   sortedLabTests = computed(() => {
-    const rank: Record<LabTestPriority, number> = { Critical: 0, Urgent: 1, Normal: 2 };
+    const rank: Record<LabTestPriority, number> = { High: 0, Low: 1 };
     return [...this.labTests()].sort((a, b) => rank[a.priority] - rank[b.priority] || a.sortOrder - b.sortOrder || a.id - b.id);
   });
   view = signal<'planning' | 'status'>('planning');
@@ -478,37 +478,60 @@ export class DietPlanningComponent {
 
   private orderKey = computed(() => { const o = this.sel()?.order; return o ? `${o.orderId}|${o.chartPrescribed}|${o.confirmation}|${o.frozen}|${o.currentVersion}` : ''; });
 
+  /** Assessment fields: editable while prescribing for the first time; read-only after the first save until the dietitian clicks Revise. */
   locked = computed(() => {
     const o = this.sel()?.order; if (!o) return true;
-    if (o.frozen) return true;
-    if (o.mode === 'Npo') return o.chartPrescribed;      // sent to the nurse, waiting for the acknowledgement
-    return o.mode === 'Oral' && o.chartPrescribed && (o.confirmation === 'Pending' || o.confirmation === 'Confirmed');
+    if (o.mode === 'Npo') return o.chartPrescribed || o.frozen;       // sent to the nurse, waiting for the acknowledgement
+    if (!o.chartPrescribed) return false;                              // first-time prescribing (draft or not saved yet)
+    if (o.mode === 'Oral' && o.confirmation === 'Declined' && !o.frozen) return false;   // patient declined: revise and send again
+    return !this.revising();
+  });
+
+  /** ICU and Post Surgery patients are always planned day by day. */
+  dayByDayOnly = computed(() => { const t = this.sel()?.order?.patientType; return t === 'Icu' || t === 'PostSurgery'; });
+
+  /** Revise is available at every status once the chart was saved for the first time. */
+  canRevise = computed(() => {
+    const o = this.sel()?.order;
+    return !!o && o.mode !== 'Npo' && o.chartPrescribed && !(o.mode === 'Oral' && o.confirmation === 'Declined' && !o.frozen);
   });
 
   isPastDay = (day: number) => {
     const cur = this.sel()?.order?.currentDay;
     return cur == null || day < cur;
   };
+  private nowTick = signal(Date.now());
   private mealForSlot = (day: number, slot: string) =>
     this.sel()?.order?.meals.find(x => x.day === day && slotKey(x.slot) === slotKey(slot));
+  /** a day of a frozen day-by-day plan that has not been prescribed yet (no meals released to the kitchen) */
+  dayUnplanned = (day: number) => !(this.sel()?.order?.meals ?? []).some(m => m.day === day);
   isSlotDispatched = (day: number, slot: string) => {
     const m = this.mealForSlot(day, slot);
     return !!m && ['Dispatched', 'Delivered', 'Received'].includes(m.stage);
   };
-  isSlotPrepared = (day: number, slot: string) => this.mealForSlot(day, slot)?.stage === 'Prepared';
-  isSlotLocked = (day: number, slot: string) => this.isSlotDispatched(day, slot) || this.isSlotPrepared(day, slot);
+  /** more than 10 minutes since the meal was sent to the kitchen */
+  isWindowOver = (day: number, slot: string) => {
+    const m = this.mealForSlot(day, slot);
+    return !!m?.lockedAtUtc && this.nowTick() > new Date(m.lockedAtUtc).getTime();
+  };
+  isSlotLocked = (day: number, slot: string) => this.isSlotDispatched(day, slot) || this.isWindowOver(day, slot);
   slotLockHint = (day: number, slot: string) =>
-    this.isPastDay(day) ? 'Past day'
+    this.sel()?.order?.frozen && this.isPastDay(day) ? 'Past day'
       : this.isSlotDispatched(day, slot) ? 'Locked – already dispatched'
-      : this.isSlotPrepared(day, slot) ? 'Locked – kitchen started preparing'
+      : this.isWindowOver(day, slot) ? 'Locked – 10 min edit window is over'
       : '';
+  slotEditHint = (day: number, slot: string) => {
+    const m = this.mealForSlot(day, slot);
+    if (!m?.lockedAtUtc || this.isSlotLocked(day, slot)) return '';
+    const left = Math.max(1, Math.ceil((new Date(m.lockedAtUtc).getTime() - this.nowTick()) / 60000));
+    return `Editable for ${left} min`;
+  };
   slotDisabled = (day: number, slot: string) => {
     const o = this.sel()?.order;
-    if (!o) return true;
-    if (!o.frozen) return this.locked();
-    if (this.revising()) return this.isPastDay(day) || this.isSlotLocked(day, slot);
-    if (this.planningMode() === 'DayByDay' && this.canEditDay(day)) return this.isSlotLocked(day, slot);
-    return true;
+    if (!o || o.mode === 'Npo') return true;
+    if (o.frozen && this.isPastDay(day)) return true;
+    if (this.isSlotLocked(day, slot)) return true;
+    return this.menuLocked();
   };
 
   canEditDay = (day: number) => {
@@ -518,12 +541,15 @@ export class DietPlanningComponent {
     return SLOT_DEFS.some(d => !this.isSlotLocked(day, d.slot));
   };
 
+  /** Menu: editable for first-time prescribing, in Revise mode, or for a day-by-day day that has not been prescribed yet (menu only). */
   menuLocked = computed(() => {
     const o = this.sel()?.order;
-    if (!o) return true;
+    if (!o || o.mode === 'Npo') return true;
     if (this.revising()) return false;
-    if (o.frozen) return !this.canEditDay(this.selectedDay());
-    return this.locked();
+    if (!o.chartPrescribed) return false;
+    if (o.mode === 'Oral' && o.confirmation === 'Declined' && !o.frozen) return false;
+    if (o.frozen && this.planningMode() === 'DayByDay' && this.dayUnplanned(this.selectedDay()) && this.canEditDay(this.selectedDay())) return false;
+    return true;
   });
 
   action = computed<'freezed' | 'waiting' | 'send' | 'resend' | 'save' | 'freeze'>(() => {
@@ -541,17 +567,21 @@ export class DietPlanningComponent {
 
   topChip = computed(() => {
     const o = this.sel()?.order; if (!o) return { text: '', cls: '' };
-    const a = this.action();
-    if (a === 'freezed') return { text: o.mode === 'Npo' ? 'Freezed · Acknowledged by nurse' : 'Freezed · Sent to kitchen', cls: WF_CHIP['freezed'] };
-    if (o.confirmation === 'Declined') return { text: 'Queried · Nurse raised a query, revise the chart', cls: WF_CHIP['queried'] };
-    if (a === 'waiting') return { text: 'Sent to nurse · Awaiting nurse reply', cls: WF_CHIP['sent'] };
-    if (a === 'freeze') return { text: o.mode === 'Oral' ? 'Yet to freeze · Nurse confirmed' : 'Yet to freeze · Plan saved', cls: WF_CHIP['yet-to-freeze'] };
+    const wf = wfStatus(o);
+    if (wf === 'freezed') return { text: o.mode === 'Npo' ? 'Freezed · Acknowledged by nurse' : 'Freezed · Sent to kitchen', cls: WF_CHIP['freezed'] };
+    if (wf === 'queried') return { text: 'Queried · Nurse raised a query, revise the chart', cls: WF_CHIP['queried'] };
+    if (wf === 'sent') return { text: 'Sent to nurse · Awaiting nurse reply', cls: WF_CHIP['sent'] };
+    if (wf === 'yet-to-freeze') return { text: o.mode === 'Oral' ? 'Yet to freeze · Nurse confirmed' : 'Yet to freeze · Plan saved', cls: WF_CHIP['yet-to-freeze'] };
+    if (o.frozen && o.planningMode === 'DayByDay' && o.currentDay != null)
+      return { text: `Pending · Day ${o.currentDay} plan not saved yet`, cls: WF_CHIP['pending'] };
     return { text: 'Pending · ' + (o.mode === 'Oral' || o.mode === 'Npo' ? 'Chart not sent to the nurse yet' : 'Plan not saved yet'), cls: WF_CHIP['pending'] };
   });
 
   divLabel = computed(() => ({ Free: 'Free of cost', Payable: 'Payable', Subsidized: 'Subsidized' } as Record<string, string>)[this.chart()?.division ?? ''] ?? '');
 
   constructor() {
+    const timer = setInterval(() => this.nowTick.set(Date.now()), 15000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
     this.api.lookups().subscribe(l => this.wards.set(l.wards));
     effect(() => { this.poll.tick(); untracked(() => {
       this.api.patients().subscribe({ next: p => { this.patients.set(p); this.loaded.set(true); }, error: () => this.loaded.set(true) });
@@ -670,7 +700,8 @@ export class DietPlanningComponent {
 
   changePlanningMode(nextMode: PlanningMode) {
     const c = this.chart();
-    if (!c || c.frozen || nextMode === this.planningMode()) return;
+    if (!c || c.frozen || c.chartPrescribed || nextMode === this.planningMode()) return;
+    if (nextMode === 'FullDuration' && this.dayByDayOnly()) { this.error.set('ICU and Post Surgery patients are planned day by day.'); return; }
     this.error.set(''); this.notice.set('');
     this.planningMode.set(nextMode);
     if (c.chartPrescribed || this.locked()) {
@@ -847,40 +878,25 @@ export class DietPlanningComponent {
   }
 
   async saveRevision() {
-    this.error.set(''); this.notice.set('');
+    this.tried.set(true); this.error.set(''); this.notice.set('');
     const c = this.chart(); const o = this.sel()?.order;
     if (!c || !o) return;
-    const maxDay = Math.max(1, c.days);
-    if (this.planningMode() === 'FullDuration') {
-      const emptyDays = Array.from({ length: maxDay }, (_, i) => i + 1).filter(d => !this.dayHasItems(d));
-      if (emptyDays.length > 0) {
-        this.error.set(`Full duration requires at least one meal item on every day. Empty days: ${emptyDays.map(d => 'Day ' + d).join(', ')}.`);
-        return;
-      }
-    } else {
-      const reqDay = o.currentDay ?? 1;
-      if (!this.dayHasItems(reqDay)) {
-        this.error.set(`Add at least one menu item for Day ${reqDay}.`);
-        return;
-      }
-    }
-    const allUsed = Object.values(this.dayBlocks).flatMap(bs => bs.flatMap(b => b.items.filter(r => r.name.trim())));
-    if (allUsed.some(r => !(Number(r.qty) > 0))) {
-      this.error.set('Every menu item needs a quantity greater than 0.');
-      return;
-    }
+    if (this.errors().length) return;
     const ok = await this.confirm.ask({
-      title: 'Save plan revision?',
-      message: 'This creates a new version of the frozen plan and notifies Nurse(s) and Kitchen for revised undispatched meals.',
+      title: 'Save revision?',
+      message: o.frozen
+        ? 'The changes apply to every meal that is still editable (within 10 minutes of being sent to the kitchen, or not sent yet). The Nurse and Kitchen will be notified. The chart stays frozen.'
+        : 'The chart is updated. The status and the nurse confirmation stay as they are.',
       confirmText: 'Save revision'
     });
     if (!ok) return;
+    const json = JSON.stringify({ ...this.f, bmiText: this.bmiText(), ibwText: this.ibwText() });
     this.busy.set(true);
-    this.api.revisePlan(o.orderId, this.items()).subscribe({
+    this.api.revisePlan(o.orderId, this.items(), json).subscribe({
       next: () => {
-        this.busy.set(false);
+        this.busy.set(false); this.tried.set(false);
         this.revising.set(false);
-        this.notice.set('Plan revision saved. Nurse and Kitchen have been notified.');
+        this.notice.set(o.frozen ? 'Revision saved. Nurse and Kitchen have been notified.' : 'Revision saved.');
         this.api.chart(o.orderId).subscribe(ch => { this.chart.set(ch); this.fill(ch); });
         this.refresh();
       },
@@ -893,7 +909,7 @@ export class DietPlanningComponent {
     const o = this.sel()!.order!;
     const ok = await this.confirm.ask(o.mode === 'Npo'
       ? { title: 'Freeze and notify the nurse?', message: 'The NPO instruction will be sent to the nurse.', confirmText: 'Freeze' }
-      : { title: 'Freeze and send to kitchen?', message: 'The chart cannot be edited after freezing.', confirmText: 'Freeze' });
+      : { title: 'Freeze and send to kitchen?', message: 'You can still edit each meal for 10 minutes after it is sent to the kitchen.', confirmText: 'Freeze' });
     if (!ok) return;
     this.busy.set(true);
     this.api.freeze(o.orderId).subscribe({
@@ -903,8 +919,7 @@ export class DietPlanningComponent {
   }
 
   priorityChip(p: LabTestPriority) {
-    return p === 'Critical' ? 'bg-red-50 text-red-700 border-red-200'
-      : p === 'Urgent' ? 'bg-amber-50 text-amber-700 border-amber-200'
+    return p === 'High' ? 'bg-red-50 text-red-700 border-red-200'
       : 'bg-slate-100 text-slate-600 border-slate-200';
   }
   downloadLabReport(f: LabTestReportFile) {

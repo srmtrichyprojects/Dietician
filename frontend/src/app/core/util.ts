@@ -16,6 +16,15 @@ export function dateTimeOf(utc: string): string {
   return `${d.getDate()} ${MONTHS[d.getMonth()]} · ${timeOf(utc)}`;
 }
 
+/** Local calendar date YYYY-MM-DD for a UTC timestamp or Date. */
+export function localIsoDate(utcOrDate: string | Date): string {
+  const d = typeof utcOrDate === 'string' ? new Date(utcOrDate) : utcOrDate;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
 export function todayLong(): string {
   return new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 }
@@ -41,7 +50,7 @@ export const MODE_API: Record<string, 'Oral' | 'Parenteral' | 'Enteral' | 'Npo'>
   oral: 'Oral', pn: 'Parenteral', ef: 'Enteral', npo: 'Npo'
 };
 
-import type { FoodStatus } from './models';
+import type { FoodStatus, LabTest } from './models';
 
 /** Dietitian's list statuses. Pending = chart not sent to anyone yet (a draft may be saved) · Sent to nurse · Yet to freeze (nurse confirmed) · Queried (nurse raised a query) · Freezed. */
 export type Wf = 'pending' | 'sent' | 'yet-to-freeze' | 'queried' | 'freezed';
@@ -55,8 +64,18 @@ export const WF_CHIP: Record<Wf, string> = {
 };
 export const WF_RANK: Record<Wf, number> = { 'pending': 0, 'queried': 1, 'yet-to-freeze': 2, 'sent': 3, 'freezed': 4 };
 
+const STATUS_TO_WF: Record<string, Wf> = {
+  'Pending': 'pending',
+  'Sent to nurse': 'sent',
+  'Yet to freeze': 'yet-to-freeze',
+  'Queried': 'queried',
+  'Freezed': 'freezed'
+};
+
 export function wfStatus(o: FoodStatus | null): Wf {
-  if (!o || !o.chartPrescribed) return 'pending';
+  if (!o) return 'pending';
+  if (o.status && STATUS_TO_WF[o.status]) return STATUS_TO_WF[o.status];
+  if (!o.chartPrescribed) return 'pending';
   if (o.frozen) return 'freezed';
   if (o.mode === 'Oral' && o.confirmation === 'Pending') return 'sent';
   if (o.mode === 'Oral' && o.confirmation === 'Declined') return 'queried';
@@ -69,3 +88,21 @@ export const modeLabel = (m: string) => ({ Oral: 'Oral Diet', Parenteral: 'Paren
 
 /** "Early Morning" / "Mid-Morning" -> the enum name the API expects ("EarlyMorning", "MidMorning") */
 export const slotKey = (label: string) => label.replace(/[ -]/g, '');
+
+/** Group lab tests by local order date, newest day first, Order No ascending within each day. */
+export function groupLabTestsByDay(tests: LabTest[]): { dateIso: string; dateLabel: string; tests: LabTest[] }[] {
+  const map = new Map<string, LabTest[]>();
+  for (const t of tests) {
+    const k = localIsoDate(t.requestedAtUtc);
+    const list = map.get(k);
+    if (list) list.push(t);
+    else map.set(k, [t]);
+  }
+  return [...map.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([dateIso, group]) => ({
+      dateIso,
+      dateLabel: isoToDisp(dateIso),
+      tests: [...group].sort((a, b) => a.orderNo - b.orderNo || a.id - b.id)
+    }));
+}

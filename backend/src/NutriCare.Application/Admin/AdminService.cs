@@ -42,7 +42,7 @@ public record AdminReportRowDto(
 public record AdminReportTimelineItemDto(string Step, string Status, string Detail);
 public record AdminReportMealItemDto(int DayNumber, string Slot, string? FoodCode, string FoodName, decimal Quantity, string Unit, int Calories, string Instruction);
 public record AdminReportMealLogDto(int Day, string Slot, string Food, string Stage, string? Response, string? Reason, string? ReceivedBy);
-public record AdminReportQueriesSummaryDto(int Total, int Pending, int Answered);
+public record AdminReportQueriesSummaryDto(int Total, int Pending, int Resolved);
 
 public record AdminPatientReportDto(
     int PatientId, string Name, string Uhid, string IpNo, int Age, string Sex,
@@ -522,12 +522,12 @@ public class AdminService : IAdminService
             .ToListAsync(ct);
 
         var labs = labRows.Select(t => new LabTestDto(
-            t.Id, t.PatientId, p.Name, p.Uhid, p.IpNo, t.TestName, t.Instruction, t.Priority, t.SortOrder, t.Status,
+            t.Id, t.PatientId, p.Name, p.Uhid, p.IpNo, t.TestName, t.Instruction, t.Priority, t.OrderNo, t.IsMandatory, t.SortOrder, t.Status,
             t.RequestedByDoctor?.FullName ?? "", t.RequestedAtUtc, t.ReportedAtUtc,
             t.ReportFiles.OrderBy(f => f.Id).Select(f => new LabTestReportFileDto(f.Id, f.FileName, f.ContentType, f.SizeBytes, f.UploadedAtUtc)).ToList())).ToList();
 
         var queries = await _db.Queries.AsNoTracking().Where(q => q.PatientId == patientId).Select(q => q.Status).ToListAsync(ct);
-        var qSummary = new AdminReportQueriesSummaryDto(queries.Count, queries.Count(s => s == QueryStatus.Pending), queries.Count(s => s == QueryStatus.Answered));
+        var qSummary = new AdminReportQueriesSummaryDto(queries.Count, queries.Count(s => s == QueryStatus.Pending), queries.Count(s => s == QueryStatus.Resolved));
 
         return new AdminPatientReportDto(
             p.Id, p.Name, p.Uhid, p.IpNo, p.Age, p.Sex, p.Ward.Department.Name, p.Ward.Name, Labels.Bed(p.Bed), p.AdmittedOn, p.Condition,

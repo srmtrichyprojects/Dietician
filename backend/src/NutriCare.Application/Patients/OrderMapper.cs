@@ -11,7 +11,7 @@ public static class OrderMapper
         (!string.IsNullOrWhiteSpace(o.AssessmentJson) && o.AssessmentJson.Trim() != "{}");
 
     /// <summary>Order must be loaded with PlanItems and Meals.</summary>
-    public static FoodStatusDto ToFoodStatus(DietOrder o, DateOnly today)
+    public static FoodStatusDto ToFoodStatus(DietOrder o, DateOnly today, bool includeAllergies = false, bool hasPendingQuery = false)
     {
         var currentDay = OrderRules.CurrentDayNumber(o, today);
         var meals = o.Meals
@@ -20,7 +20,8 @@ public static class OrderMapper
                 m.Day, Labels.Slot(m.Slot), OrderRules.FoodFor(o, m.Day, m.Slot), m.Stage.ToString(),
                 m.Stage >= MealStage.Delivered,
                 m.Response == ConsumptionResponse.None ? null : Labels.Response(m.Response),
-                m.Reason))
+                m.Reason,
+                m.SentToKitchenAtUtc ?? m.CreatedAt, OrderRules.MealLockAtUtc(m)))
             .ToList();
 
         var todaySlots = currentDay.HasValue
@@ -30,8 +31,11 @@ public static class OrderMapper
         return new FoodStatusDto(
             o.Id, o.PatientType.ToString(), o.PlanningMode.ToString(), o.CurrentVersion, o.Mode.ToString(), Labels.Mode(o.Mode), Labels.Summary(o),
             o.Division?.ToString(), o.DietName, o.SubType,
-            o.Days, currentDay, OrderRules.PendingDayNumber(o, DateTime.UtcNow), o.ChartPrescribed, IsChartStarted(o), o.Confirmation.ToString(),
-            o.Frozen, o.NpoAcknowledged, o.DeclinedQueryId, o.ClinicalNotes, o.Remarks, o.AssignedDietitianId, o.AssignedDietitian?.FullName,
+            o.Days, currentDay, OrderRules.PendingDayNumber(o, DateTime.UtcNow), OrderRules.DietitianStatus(o, today, hasPendingQuery), o.ChartPrescribed, IsChartStarted(o), o.Confirmation.ToString(),
+            o.Frozen, o.NpoAcknowledged, o.DeclinedQueryId, o.ClinicalNotes,
+            includeAllergies ? o.FoodAllergy : null,
+            includeAllergies ? o.DrugAllergy : null,
+            o.Remarks, o.AssignedDietitianId, o.AssignedDietitian?.FullName,
             todaySlots, meals);
     }
 }

@@ -41,7 +41,7 @@ const ALLOWED_EXT = ['.pdf', '.jpg', '.jpeg', '.png'];
               <td class="px-4 py-3.5 whitespace-nowrap">
                 <button type="button" (click)="openModal(r)" class="font-mono text-xs font-semibold text-emerald-700 hover:text-emerald-900 underline decoration-dotted underline-offset-2">{{ r.ipNo }}</button>
               </td>
-              <td class="px-4 py-3.5 text-sm font-semibold text-slate-800">{{ r.testName }}</td>
+              <td class="px-4 py-3.5 text-sm font-semibold text-slate-800">{{ r.testName }}@if (r.isMandatory) {<span class="text-red-600">*</span>}</td>
               <td class="px-4 py-3.5 text-sm text-slate-600">{{ r.instruction || '—' }}</td>
               <td class="px-4 py-3.5 whitespace-nowrap"><span class="chip" [class]="priorityChip(r.priority)">{{ r.priority }}</span></td>
               <td class="px-4 py-3.5 whitespace-nowrap"><span class="chip" [class]="r.status === 'Reported' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'">{{ r.status }}</span></td>
@@ -80,7 +80,7 @@ const ALLOWED_EXT = ['.pdf', '.jpg', '.jpeg', '.png'];
           <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-2 gap-3">
             <div><span class="text-xs text-slate-400 block">Patient</span><span class="font-semibold text-slate-800">{{ t.patientName }}</span></div>
             <div><span class="text-xs text-slate-400 block">UHID</span><span class="font-mono font-medium text-emerald-700">{{ t.uhid }}</span></div>
-            <div class="col-span-2"><span class="text-xs text-slate-400 block">Test name</span><span class="font-semibold text-slate-800">{{ t.testName }}</span></div>
+            <div class="col-span-2"><span class="text-xs text-slate-400 block">Test name</span><span class="font-semibold text-slate-800">{{ t.testName }}@if (t.isMandatory) {<span class="text-red-600">*</span>}</span></div>
             <div class="col-span-2"><span class="text-xs text-slate-400 block">Doctor's instruction</span><span class="text-slate-700">{{ t.instruction || '—' }}</span></div>
           </div>
 
@@ -134,7 +134,7 @@ export class LabRecordsComponent {
   uploading = signal(false);
 
   private sorted = computed(() => {
-    const rank: Record<LabTestPriority, number> = { Critical: 0, Urgent: 1, Normal: 2 };
+    const rank: Record<LabTestPriority, number> = { High: 0, Low: 1 };
     return [...this.all()].sort((a, b) =>
       rank[a.priority] - rank[b.priority]
       || a.sortOrder - b.sortOrder
@@ -156,8 +156,7 @@ export class LabRecordsComponent {
   }
 
   priorityChip(p: LabTestPriority) {
-    return p === 'Critical' ? 'bg-red-50 text-red-700 border-red-200'
-      : p === 'Urgent' ? 'bg-amber-50 text-amber-700 border-amber-200'
+    return p === 'High' ? 'bg-red-50 text-red-700 border-red-200'
       : 'bg-slate-100 text-slate-600 border-slate-200';
   }
 

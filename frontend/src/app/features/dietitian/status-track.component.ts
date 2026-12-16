@@ -23,7 +23,7 @@ const NPO = 'NPO';
         }
       </div>
     </div>
-    <div class="overflow-x-auto overflow-y-hidden">
+    <div class="hidden md:block overflow-x-auto overflow-y-hidden">
       <table class="w-full">
         <thead><tr class="bg-slate-50 border-b border-slate-200">
           <th class="th">UHID/Name</th><th class="th">IP No</th><th class="th">Department</th><th class="th">Ward</th><th class="th">Bed No.</th>
@@ -31,9 +31,9 @@ const NPO = 'NPO';
         </tr></thead>
         <tbody class="divide-y divide-slate-100">
           @for (r of rows(); track r.p.id) {
-            <tr class="hover:bg-slate-50 transition-colors align-top">
+            <tr (click)="open.emit(r.p)" class="hover:bg-slate-50 transition-colors align-top cursor-pointer">
               <td class="px-4 py-3.5 whitespace-nowrap"><p class="text-sm font-semibold text-slate-800">{{ r.p.name }}</p><p class="text-xs font-mono text-slate-500">{{ r.p.uhid }}</p></td>
-              <td class="px-4 py-3.5 whitespace-nowrap"><button type="button" class="font-mono text-xs font-semibold text-emerald-700 hover:text-emerald-900 underline decoration-dotted underline-offset-2" (click)="open.emit(r.p)">{{ r.p.ipNo }}</button></td>
+              <td class="px-4 py-3.5 whitespace-nowrap"><button type="button" class="font-mono text-xs font-semibold text-emerald-700 hover:text-emerald-900 underline decoration-dotted underline-offset-2" (click)="$event.stopPropagation(); open.emit(r.p)">{{ r.p.ipNo }}</button></td>
               <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ r.p.department }}</td>
               <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ r.p.ward }}</td>
               <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ r.p.bed }}</td>
@@ -54,6 +54,32 @@ const NPO = 'NPO';
           }
         </tbody>
       </table>
+    </div>
+
+    <div class="md:hidden divide-y divide-slate-100">
+      @for (r of rows(); track r.p.id) {
+        <div (click)="open.emit(r.p)" class="p-4 flex flex-col gap-2.5 cursor-pointer hover:bg-slate-50 transition-colors">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <p class="text-sm font-semibold text-slate-800">{{ r.p.name }}</p>
+              <p class="text-xs font-mono text-slate-500">{{ r.p.uhid }}</p>
+            </div>
+            <button type="button" class="font-mono text-xs font-semibold text-emerald-700 hover:text-emerald-900 underline decoration-dotted underline-offset-2" (click)="$event.stopPropagation(); open.emit(r.p)">{{ r.p.ipNo }}</button>
+          </div>
+          <p class="text-xs text-slate-500">{{ r.p.department }} · {{ r.p.ward }} · Bed {{ r.p.bed }}</p>
+          <p class="text-sm text-slate-700">{{ r.food }}</p>
+          <div class="flex items-center justify-between gap-2 flex-wrap pt-1">
+            @if (r.delivered) { <span class="text-xs font-semibold text-emerald-700">{{ isNpo() ? 'Acknowledged' : 'Delivered' }}</span> }
+            @else { <span class="text-xs font-semibold text-slate-400">{{ r.stage }}</span> }
+            @if (isNpo()) { <span class="text-xs text-slate-400">Not applicable</span> }
+            @else if (r.response) { <span class="chip" [class]="resp(r.response)">{{ r.response }}</span> }
+            @else { <span class="text-xs text-slate-400 italic">Pending</span> }
+          </div>
+          @if (r.remarks) { <p class="text-xs text-slate-500">{{ r.remarks }}</p> }
+        </div>
+      } @empty {
+        <div class="py-12 text-center text-sm text-slate-400">{{ isNpo() ? 'No NPO patients.' : 'No patients have a ' + meal() + ' meal planned.' }}</div>
+      }
     </div>
   </div>`
 })

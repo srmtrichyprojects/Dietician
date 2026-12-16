@@ -4,7 +4,7 @@ import { Router } from '@angular/router';
 import { ApiService } from '../../core/api.service';
 import { Patient, Ward } from '../../core/models';
 import { PollService } from '../../core/poll.service';
-import { todayLong } from '../../core/util';
+import { todayLong, wfStatus } from '../../core/util';
 import { StatusGuideBarComponent, GuideItem } from '../../shared/status-guide-bar.component';
 import { WardSelectComponent } from '../doctor/ward-select.component';
 import { DietTableComponent } from './diet-table.component';
@@ -20,9 +20,8 @@ import { MODE_FILTERS, STATUS_FILTERS, applyFilters } from './dietitian-filters'
         <h1 class="text-2xl font-bold text-slate-900">Dashboard</h1>
         <p class="text-sm text-slate-500 mt-0.5">{{ today }}</p>
       </div>
-      <div class="flex items-end gap-3 flex-wrap">
-        <div class="flex flex-col gap-1"><span class="text-xs font-semibold text-slate-400">Ward</span>
-          <app-ward-select [(value)]="ward" [wards]="wards()" /></div>
+      <div class="flex items-end gap-3 flex-wrap max-w-full">
+        <app-ward-select [(department)]="department" [(ward)]="ward" [wards]="wards()" />
         <label class="flex flex-col gap-1"><span class="text-xs font-semibold text-slate-400">Diet Type</span>
           <select class="input" name="mode" [ngModel]="mode()" (ngModelChange)="mode.set($event)">
             @for (m of modes; track m) { <option [value]="m">{{ m }}</option> }
@@ -77,13 +76,13 @@ export class DietitianDashboardComponent {
   ];
   today = todayLong();
   modes = MODE_FILTERS; statuses = STATUS_FILTERS;
-  ward = signal('all'); mode = signal('All'); status = signal('All');
+  department = signal('all'); ward = signal('all'); mode = signal('All'); status = signal('All');
   patients = signal<Patient[]>([]);
   wards = signal<Ward[]>([]);
   loaded = signal(false);
 
-  filtered = computed(() => applyFilters(this.patients(), this.ward(), this.mode(), this.status()));
-  completed = computed(() => this.filtered().filter(p => p.order?.frozen).length);
+  filtered = computed(() => applyFilters(this.patients(), this.department(), this.ward(), this.mode(), this.status()));
+  completed = computed(() => this.filtered().filter(p => wfStatus(p.order) === 'freezed').length);
 
   constructor() {
     this.api.lookups().subscribe(l => this.wards.set(l.wards));

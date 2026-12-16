@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using Microsoft.EntityFrameworkCore;
 using NutriCare.Application.Common;
 using NutriCare.Domain.Entities;
@@ -10,10 +11,10 @@ public record LabTestReportFileDto(int Id, string FileName, string ContentType, 
 public record LabTestDto(
     int Id, int PatientId, string PatientName, string Uhid, string IpNo,
     string TestName, string? Instruction, LabTestPriority Priority,
-    int SortOrder, LabTestStatus Status, string RequestedByDoctorName, DateTime RequestedAtUtc,
+    int OrderNo, bool IsMandatory, int SortOrder, LabTestStatus Status, string RequestedByDoctorName, DateTime RequestedAtUtc,
     DateTime? ReportedAtUtc, List<LabTestReportFileDto> ReportFiles);
 
-public record CreateLabTestItem(string TestName, string? Instruction, LabTestPriority Priority, int SortOrder);
+public record CreateLabTestItem(string TestName, string? Instruction, LabTestPriority Priority, bool IsMandatory, int SortOrder);
 public record CreateLabTestsRequest(List<CreateLabTestItem> Tests);
 public record ReportUploadInput(string FileName, string ContentType, long SizeBytes, byte[] Content);
 public record ReportFileDownload(string FileName, string ContentType, byte[] Content);
@@ -25,6 +26,7 @@ public interface ILabTestService
     Task<List<LabTestDto>> ListForWardAsync(CancellationToken ct);
     Task<LabTestDto> UploadReportsAsync(int labTestId, List<ReportUploadInput> files, CancellationToken ct);
     Task<ReportFileDownload> DownloadReportAsync(int fileId, CancellationToken ct);
+    Task<ReportFileDownload> DownloadAllReportsZipAsync(int patientId, CancellationToken ct);
 }
 
 public class LabTestService : ILabTestService
@@ -57,7 +59,7 @@ public class LabTestService : ILabTestService
 
     private static LabTestDto ToDto(LabTest t) => new(
         t.Id, t.PatientId, t.Patient?.Name ?? "", t.Patient?.Uhid ?? "", t.Patient?.IpNo ?? "",
-        t.TestName, t.Instruction, t.Priority, t.SortOrder, t.Status,
+        t.TestName, t.Instruction, t.Priority, t.OrderNo, t.IsMandatory, t.SortOrder, t.Status,
         t.RequestedByDoctor?.FullName ?? "", t.RequestedAtUtc, t.ReportedAtUtc,
         t.ReportFiles.OrderBy(f => f.Id).Select(f => new LabTestReportFileDto(f.Id, f.FileName, f.ContentType, f.SizeBytes, f.UploadedAtUtc)).ToList());
 
@@ -84,13 +86,15 @@ public class LabTestService : ILabTestService
             throw new AppException("Add at least one lab test.");
 
         var now = DateTime.UtcNow;
+        var nextOrderNo = (await _db.LabTests.Where(x => x.PatientId == patientId).MaxAsync(x => (int?)x.OrderNo, ct)) ?? 0;
         foreach (var item in req.Tests)
         {
             var name = (item.TestName ?? "").Trim();
             if (name.Length == 0) throw new AppException("Every lab test needs a test name.");
             if (item.SortOrder <= 0) throw new AppException("Order must be a positive number.");
-            var priority = Enum.IsDefined(typeof(LabTestPriority), item.Priority) ? item.Priority : LabTestPriority.Normal;
+            var priority = Enum.IsDefined(typeof(LabTestPriority), item.Priority) ? item.Priority : LabTestPriority.Low;
             var instr = string.IsNullOrWhiteSpace(item.Instruction) ? null : item.Instruction.Trim();
+            nextOrderNo++;
 
             _db.LabTests.Add(new LabTest
             {
@@ -98,6 +102,8 @@ public class LabTestService : ILabTestService
                 TestName = name,
                 Instruction = instr,
                 Priority = priority,
+                OrderNo = nextOrderNo,
+                IsMandatory = item.IsMandatory,
                 SortOrder = item.SortOrder,
                 Status = LabTestStatus.Pending,
                 RequestedByDoctorId = _me.Id,
@@ -212,6 +218,59 @@ public class LabTestService : ILabTestService
             throw new AppException("You cannot access this report.", 403);
 
         return await ReadReportFileAsync(file, ct);
+    }
+
+    public async Task<ReportFileDownload> DownloadAllReportsZipAsync(int patientId, CancellationToken ct)
+    {
+        var patient = await EnsurePatientInScopeAsync(patientId, ct);
+        var tests = await _db.LabTests
+            .Include(t => t.ReportFiles)
+            .Where(t => t.PatientId == patientId)
+            .OrderBy(t => t.OrderNo)
+            .ThenBy(t => t.Id)
+            .ToListAsync(ct);
+
+        var files = tests
+            .SelectMany(t => t.ReportFiles.OrderBy(f => f.Id).Select(f => (Test: t, File: f)))
+            .ToList();
+        if (files.Count == 0)
+            throw new AppException("No uploaded lab report files found for this patient.", 404);
+
+        static string SafeSegment(string s)
+        {
+            var bad = Path.GetInvalidFileNameChars();
+            var cleaned = new string((s ?? "").Trim().Select(ch => bad.Contains(ch) ? '_' : ch).ToArray());
+            return string.Join("_", cleaned.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        }
+
+        using var ms = new MemoryStream();
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            foreach (var (test, file) in files)
+            {
+                var dl = await ReadReportFileAsync(file, ct);
+                var testPart = SafeSegment(test.TestName);
+                var origPart = SafeSegment(dl.FileName);
+                var baseName = $"{test.OrderNo}_{(string.IsNullOrEmpty(testPart) ? "LabTest" : testPart)}_{(string.IsNullOrEmpty(origPart) ? $"file_{file.Id}" : origPart)}";
+                var entryName = baseName;
+                if (!used.Add(entryName))
+                {
+                    var stem = Path.GetFileNameWithoutExtension(baseName);
+                    var ext = Path.GetExtension(baseName);
+                    var n = 2;
+                    while (!used.Add($"{stem}_{n}{ext}")) n++;
+                    entryName = $"{stem}_{n}{ext}";
+                }
+
+                var entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
+                await using var entryStream = entry.Open();
+                await entryStream.WriteAsync(dl.Content, ct);
+            }
+        }
+
+        var zipName = $"LabFiles_{patient.Uhid}_{OrderRules.Today():yyyyMMdd}.zip";
+        return new ReportFileDownload(zipName, "application/zip", ms.ToArray());
     }
 
     public static async Task<ReportFileDownload> ReadReportFileAsync(LabTestReportFile file, CancellationToken ct)

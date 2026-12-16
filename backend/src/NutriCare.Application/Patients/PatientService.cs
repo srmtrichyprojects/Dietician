@@ -29,9 +29,9 @@ public class PatientService : IPatientService
         return q;
     }
 
-    private static PatientListItemDto ToDto(Patient p, DietOrder? o, DateOnly today) => new(
+    private static PatientListItemDto ToDto(Patient p, DietOrder? o, DateOnly today, bool includeAllergies, bool hasPendingQuery) => new(
         p.Id, p.Uhid, p.IpNo, p.Name, p.Age, p.Sex, p.WardId, p.Ward.Name, p.Ward.Department.Name,
-        Labels.Bed(p.Bed), p.Condition, p.AdmittedOn, o != null, o == null ? null : OrderMapper.ToFoodStatus(o, today));
+        Labels.Bed(p.Bed), p.Condition, p.AdmittedOn, o != null, o == null ? null : OrderMapper.ToFoodStatus(o, today, includeAllergies, hasPendingQuery));
 
     public async Task<List<PatientListItemDto>> ListAsync(CancellationToken ct)
     {
@@ -39,8 +39,14 @@ public class PatientService : IPatientService
         var ids = patients.Select(p => p.Id).ToList();
         var orders = await _db.DietOrders.Include(o => o.PlanItems).Include(o => o.Meals).Include(o => o.AssignedDietitian)
             .Where(o => o.IsActive && ids.Contains(o.PatientId)).ToListAsync(ct);
+        var pendingQueryPatientIds = (await _db.Queries
+            .Where(q => q.Status == QueryStatus.Pending && q.PatientId != null && ids.Contains(q.PatientId.Value))
+            .Select(q => q.PatientId!.Value)
+            .Distinct()
+            .ToListAsync(ct)).ToHashSet();
         var today = OrderRules.Today();
-        return patients.Select(p => ToDto(p, orders.FirstOrDefault(o => o.PatientId == p.Id), today)).ToList();
+        var includeAllergies = _me.Role == UserRole.Doctor;
+        return patients.Select(p => ToDto(p, orders.FirstOrDefault(o => o.PatientId == p.Id), today, includeAllergies, pendingQueryPatientIds.Contains(p.Id))).ToList();
     }
 
     public async Task<PatientListItemDto> GetAsync(int id, CancellationToken ct)
@@ -49,14 +55,24 @@ public class PatientService : IPatientService
                 ?? throw new AppException("Patient not found.", 404);
         var o = await _db.DietOrders.Include(x => x.PlanItems).Include(x => x.Meals).Include(x => x.AssignedDietitian)
             .FirstOrDefaultAsync(x => x.IsActive && x.PatientId == id, ct);
-        return ToDto(p, o, OrderRules.Today());
+        var hasPendingQuery = await _db.Queries.AnyAsync(q => q.PatientId == id && q.Status == QueryStatus.Pending, ct);
+        return ToDto(p, o, OrderRules.Today(), _me.Role == UserRole.Doctor, hasPendingQuery);
     }
 
     public async Task<List<PatientRefDto>> RefsAsync(CancellationToken ct)
     {
-        var q = _me.Role == UserRole.Nurse ? await ScopedPatientsAsync(ct) : _db.Patients.Where(p => p.IsAdmitted);
-        return await q.OrderBy(p => p.Name)
-            .Select(p => new PatientRefDto(p.Id, p.Uhid, p.Name, p.IpNo, p.WardId, p.Ward.Name, p.Ward.Department.Name)).ToListAsync(ct);
+        var q = _me.Role == UserRole.Nurse ? await ScopedPatientsAsync(ct) : _db.Patients.Include(p => p.Ward).ThenInclude(w => w.Department).Where(p => p.IsAdmitted);
+        var patients = await q.OrderBy(p => p.Name).ToListAsync(ct);
+        var pids = patients.Select(p => p.Id).ToList();
+        var wids = patients.Select(p => p.WardId).Distinct().ToList();
+        var owners = await NutriCare.Application.Queries.QueryRules.OwnersAsync(_db, pids, ct);
+        var nurses = await NutriCare.Application.Queries.QueryRules.WardNursesAsync(_db, wids, ct);
+        return patients.Select(p =>
+        {
+            owners.TryGetValue(p.Id, out var o);
+            nurses.TryGetValue(p.WardId, out var nurseName);
+            return new PatientRefDto(p.Id, p.Uhid, p.Name, p.IpNo, p.WardId, p.Ward.Name, p.Ward.Department.Name, o.DoctorName, o.DietitianName, nurseName);
+        }).ToList();
     }
 
     private async Task ValidateOrderRequestAsync(PlaceOrderRequest req, CancellationToken ct)
@@ -109,6 +125,8 @@ public class PatientService : IPatientService
             Days = Math.Clamp(req.Days, 1, 365),
             StartDate = OrderRules.Today(),
             ClinicalNotes = req.ClinicalNotes?.Trim() ?? "",
+            FoodAllergy = req.FoodAllergy?.Trim() ?? "",
+            DrugAllergy = req.DrugAllergy?.Trim() ?? "",
             Remarks = req.Remarks?.Trim() ?? "",
             IsActive = true
         };
@@ -127,7 +145,7 @@ public class PatientService : IPatientService
         order.Meals = new List<MealTracking>();
         if (order.AssignedDietitianId.HasValue)
             order.AssignedDietitian = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.AssignedDietitianId.Value, ct);
-        return OrderMapper.ToFoodStatus(order, OrderRules.Today());
+        return OrderMapper.ToFoodStatus(order, OrderRules.Today(), true);
     }
 
     public async Task<FoodStatusDto> UpdateOrderAsync(int orderId, PlaceOrderRequest req, CancellationToken ct)
@@ -157,6 +175,8 @@ public class PatientService : IPatientService
         order.Days = Math.Clamp(req.Days, 1, 365);
         order.AssignedDietitianId = req.AssignedDietitianId;
         order.ClinicalNotes = req.ClinicalNotes?.Trim() ?? "";
+        order.FoodAllergy = req.FoodAllergy?.Trim() ?? "";
+        order.DrugAllergy = req.DrugAllergy?.Trim() ?? "";
         order.Remarks = req.Remarks?.Trim() ?? "";
 
         var msg = $"Doctor review updated for {patient.Name} ({patient.Uhid})";
@@ -170,6 +190,6 @@ public class PatientService : IPatientService
 
         if (order.AssignedDietitianId.HasValue)
             order.AssignedDietitian = await _db.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == order.AssignedDietitianId.Value, ct);
-        return OrderMapper.ToFoodStatus(order, OrderRules.Today());
+        return OrderMapper.ToFoodStatus(order, OrderRules.Today(), true);
     }
 }

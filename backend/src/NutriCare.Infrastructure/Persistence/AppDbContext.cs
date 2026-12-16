@@ -120,6 +120,7 @@ public class AppDbContext : DbContext, IAppDbContext
             e.Property(x => x.Sex).HasMaxLength(1);
             e.Property(x => x.Bed).HasMaxLength(20);
             e.Property(x => x.Condition).HasMaxLength(200);
+            e.Property(x => x.PasswordHash).HasMaxLength(100).IsRequired();
             e.HasOne(x => x.Ward).WithMany().HasForeignKey(x => x.WardId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.BedEntity).WithMany().HasForeignKey(x => x.BedId).OnDelete(DeleteBehavior.SetNull);
         });
@@ -169,6 +170,8 @@ public class AppDbContext : DbContext, IAppDbContext
             e.Property(x => x.Confirmation).HasConversion<string>().HasMaxLength(20);
             e.Property(x => x.DietName).HasMaxLength(80);
             e.Property(x => x.SubType).HasMaxLength(120);
+            e.Property(x => x.FoodAllergy).HasMaxLength(300);
+            e.Property(x => x.DrugAllergy).HasMaxLength(300);
             e.Property(x => x.AssessmentJson).HasColumnType("jsonb");
             e.Property(x => x.CurrentVersion).HasDefaultValue(1);
             e.HasOne(x => x.Patient).WithMany(p => p.Orders).HasForeignKey(x => x.PatientId).OnDelete(DeleteBehavior.Cascade);
@@ -246,6 +249,7 @@ public class AppDbContext : DbContext, IAppDbContext
             e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Ward).WithMany().HasForeignKey(x => x.WardId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.CreatedBy).WithMany().HasForeignKey(x => x.CreatedById).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(x => x.ResolvedBy).WithMany().HasForeignKey(x => x.ResolvedById).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(x => new { x.ToRole, x.Status });
             e.HasIndex(x => new { x.PatientId, x.FromRole, x.ToRole });
         });
@@ -270,6 +274,7 @@ public class AppDbContext : DbContext, IAppDbContext
             e.HasOne(x => x.RequestedByDoctor).WithMany().HasForeignKey(x => x.RequestedByDoctorId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne(x => x.ReportedByUser).WithMany().HasForeignKey(x => x.ReportedByUserId).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(x => new { x.PatientId, x.Priority, x.SortOrder });
+            e.HasIndex(x => new { x.PatientId, x.OrderNo }).IsUnique();
         });
 
         b.Entity<LabTestReportFile>(e =>

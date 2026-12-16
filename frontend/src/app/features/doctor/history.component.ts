@@ -2,13 +2,14 @@ import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api.service';
 import { errMsg } from '../../core/auth.interceptor';
-import { HistoryRow, PatientRecord } from '../../core/models';
-import { isoToDisp, responseClass } from '../../core/util';
+import { LabTest, LabTestReportFile, HistoryRow, PatientRecord } from '../../core/models';
+import { dateTimeOf, groupLabTestsByDay, isoToDisp, responseClass } from '../../core/util';
 import { IconComponent } from '../../shared/icon.component';
+import { DoctorLabTableComponent } from './doctor-lab-table.component';
 
 @Component({
   selector: 'app-history',
-  imports: [FormsModule, IconComponent],
+  imports: [FormsModule, IconComponent, DoctorLabTableComponent],
   template: `
   <div class="flex flex-col gap-6">
     <div>
@@ -75,70 +76,117 @@ import { IconComponent } from '../../shared/icon.component';
           <button type="button" (click)="rec.set(null)" class="text-slate-400 hover:text-slate-600" aria-label="Close"><app-icon name="x" /></button>
         </div>
 
-        <div class="px-6 py-5 flex flex-col gap-7 text-sm overflow-y-auto flex-1" style="min-height:0">
-          <section>
-            <h3 class="flex items-center gap-2 mb-3 font-semibold text-slate-800"><span class="num">1</span> Patient Details</h3>
-            <div class="grid grid-cols-2 gap-x-5 gap-y-2.5">
-              @for (kv of patientRows(r); track kv[0]) {
-                <div class="flex items-start justify-between pb-2 border-b border-slate-100"><span class="text-slate-500">{{ kv[0] }}</span><span class="font-medium text-slate-800 text-right">{{ kv[1] }}</span></div>
-              }
-            </div>
-          </section>
+        <div class="px-6 py-5 flex flex-col gap-3 text-sm overflow-y-auto flex-1 min-h-0">
+          @for (sec of sections; track sec.key) {
+            @let open = isOpen(sec.key);
+            <section class="bg-white border border-slate-200 rounded-2xl flex-shrink-0">
+              <button type="button"
+                      (click)="toggleSection(sec.key)"
+                      [id]="'history-hdr-' + sec.key"
+                      [attr.aria-expanded]="open"
+                      [attr.aria-controls]="'history-sec-' + sec.key"
+                      [class.rounded-2xl]="!open"
+                      [class.rounded-t-2xl]="open"
+                      class="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-slate-50 transition-colors">
+                <span class="flex items-center gap-2.5 font-semibold text-slate-800">
+                  <span class="num shrink-0">{{ sec.num }}</span>
+                  <span>{{ sec.title }}</span>
+                </span>
+                <svg class="w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200"
+                     [class.rotate-180]="open"
+                     fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+                </svg>
+              </button>
 
-          <section>
-            <h3 class="flex items-center gap-2 mb-3 font-semibold text-slate-800"><span class="num">2</span>Doctor Review</h3>
-            <div class="grid grid-cols-2 gap-x-5 gap-y-2.5">
-              @for (kv of orderRows(r); track kv[0]) {
-                <div class="flex items-start justify-between pb-2 border-b border-slate-100"><span class="text-slate-500">{{ kv[0] }}</span><span class="font-medium text-slate-800 text-right">{{ kv[1] }}</span></div>
-              }
-            </div>
-          </section>
-
-          <section>
-            <h3 class="flex items-center gap-2 mb-3 font-semibold text-slate-800"><span class="num">3</span>Dietitian Review</h3>
-            @if (!r.chartPrescribed) { <div class="text-slate-400 italic">Dietitian has not prescribed the chart yet.</div> }
-            @else if (r.plan.length === 0) { <div class="text-slate-400 italic">No diet plan on record.</div> }
-            @else {
-              <div class="border border-slate-200 rounded-xl overflow-hidden">
-                <table class="w-full text-xs">
-                  <thead class="bg-slate-50 border-b border-slate-200"><tr><th class="text-left px-3 py-2 font-semibold text-slate-500">Meal time</th><th class="text-left px-3 py-2 font-semibold text-slate-500">Food</th></tr></thead>
-                  <tbody class="divide-y divide-slate-100">
-                    @for (l of r.plan; track $index) { <tr><td class="px-3 py-2 font-medium text-slate-700">{{ r.days > 1 ? 'Day ' + l.dayNumber + ' · ' : '' }}{{ l.slot }}</td><td class="px-3 py-2 text-slate-600">{{ foodLabel(l.food) }}</td></tr> }
-                  </tbody>
-                </table>
-              </div>
-            }
-          </section>
-
-          <section>
-            <h3 class="flex items-center gap-2 mb-3 font-semibold text-slate-800"><span class="num">4</span> Nurse Confirmation</h3>
-            <div class="border border-slate-200 rounded-xl px-4 py-2.5 text-slate-700">{{ r.confirmationText }}</div>
-          </section>
-
-          <section>
-            <h3 class="flex items-center gap-2 mb-3 font-semibold text-slate-800"><span class="num">5</span> Consumption Log</h3>
-            @if (r.consumption.length === 0) { <div class="text-slate-400 italic">No consumption reports on record.</div> }
-            @else {
-              <div class="flex flex-col gap-2">
-                @for (day of days(r); track day) {
-                  <div class="border border-slate-200 rounded-xl overflow-hidden">
-                    <div class="bg-slate-50 px-4 py-2 font-semibold text-slate-800 text-sm">Day {{ day }}</div>
-                    <div class="divide-y divide-slate-100">
-                      @for (l of logOf(r, day); track l.slot) {
-                        <div class="px-4 py-2 flex items-center justify-between gap-3">
-                          <div><span class="font-medium text-slate-700">{{ l.slot }}</span><span class="text-slate-400"> · {{ foodLabel(l.food) }}</span>
-                            @if (l.response && l.response !== 'Fully consumed' && l.reason) { <p class="text-xs text-slate-500 mt-0.5">“{{ l.reason }}”</p> }</div>
-                          @if (!l.delivered) { <span class="text-xs text-slate-400 whitespace-nowrap">Not delivered yet</span> }
-                          @else if (l.response) { <span class="chip" [class]="resp(l.response)">{{ l.response }}</span> }
-                          @else { <span class="text-xs text-slate-400 whitespace-nowrap">Awaiting nurse report</span> }
+              @if (open) {
+                <div [id]="'history-sec-' + sec.key"
+                     role="region"
+                     [attr.aria-labelledby]="'history-hdr-' + sec.key"
+                     class="px-4 pb-4 pt-3 border-t border-slate-100">
+                  @switch (sec.key) {
+                    @case ('patient') {
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-2.5">
+                        @for (kv of patientRows(r); track kv[0]) {
+                          <div class="flex items-start justify-between gap-3 pb-2 border-b border-slate-100">
+                            <span class="text-slate-500 shrink-0">{{ kv[0] }}</span>
+                            <span class="font-medium text-slate-800 text-right break-words min-w-0">{{ kv[1] }}</span>
+                          </div>
+                        }
+                      </div>
+                    }
+                    @case ('doctor') {
+                      <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-2.5">
+                        @for (kv of orderRows(r); track kv[0]) {
+                          <div class="flex items-start justify-between gap-3 pb-2 border-b border-slate-100">
+                            <span class="text-slate-500 shrink-0">{{ kv[0] }}</span>
+                            <span class="font-medium text-slate-800 text-right break-words min-w-0">{{ kv[1] }}</span>
+                          </div>
+                        }
+                      </div>
+                    }
+                    @case ('dietitian') {
+                      @if (!r.chartPrescribed) { <div class="text-slate-400 italic">Dietitian has not prescribed the chart yet.</div> }
+                      @else if (r.plan.length === 0) { <div class="text-slate-400 italic">No diet plan on record.</div> }
+                      @else {
+                        <div class="border border-slate-200 rounded-xl overflow-x-auto">
+                          <table class="w-full text-xs">
+                            <thead class="bg-slate-50 border-b border-slate-200"><tr><th class="text-left px-3 py-2 font-semibold text-slate-500">Meal time</th><th class="text-left px-3 py-2 font-semibold text-slate-500">Food</th></tr></thead>
+                            <tbody class="divide-y divide-slate-100">
+                              @for (l of r.plan; track $index) { <tr><td class="px-3 py-2 font-medium text-slate-700">{{ r.days > 1 ? 'Day ' + l.dayNumber + ' · ' : '' }}{{ l.slot }}</td><td class="px-3 py-2 text-slate-600 break-words">{{ foodLabel(l.food) }}</td></tr> }
+                            </tbody>
+                          </table>
                         </div>
                       }
-                    </div>
-                  </div>
-                }
-              </div>
-            }
-          </section>
+                    }
+                    @case ('nurse') {
+                      <div class="border border-slate-200 rounded-xl px-4 py-2.5 text-slate-700 break-words">{{ r.confirmationText }}</div>
+                    }
+                    @case ('consumption') {
+                      @if (r.consumption.length === 0) { <div class="text-slate-400 italic">No consumption reports on record.</div> }
+                      @else {
+                        <div class="flex flex-col gap-2">
+                          @for (day of days(r); track day) {
+                            <div class="border border-slate-200 rounded-xl overflow-x-auto">
+                              <div class="bg-slate-50 px-4 py-2 font-semibold text-slate-800 text-sm">Day {{ day }}</div>
+                              <div class="divide-y divide-slate-100">
+                                @for (l of logOf(r, day); track l.slot) {
+                                  <div class="px-4 py-2 flex items-center justify-between gap-3">
+                                    <div class="min-w-0"><span class="font-medium text-slate-700">{{ l.slot }}</span><span class="text-slate-400"> · {{ foodLabel(l.food) }}</span>
+                                      @if (l.response && l.response !== 'Fully consumed' && l.reason) { <p class="text-xs text-slate-500 mt-0.5 break-words">“{{ l.reason }}”</p> }</div>
+                                    @if (!l.delivered) { <span class="text-xs text-slate-400 whitespace-nowrap">Not delivered yet</span> }
+                                    @else if (l.response) { <span class="chip" [class]="resp(l.response)">{{ l.response }}</span> }
+                                    @else { <span class="text-xs text-slate-400 whitespace-nowrap">Awaiting nurse report</span> }
+                                  </div>
+                                }
+                              </div>
+                            </div>
+                          }
+                        </div>
+                      }
+                    }
+                    @case ('lab') {
+                      @let groups = labGroups(r.labReports);
+                      @if (!groups.length) {
+                        <div class="text-slate-400 italic">No lab reports for this patient.</div>
+                      } @else {
+                        <div class="flex flex-col gap-4">
+                          @for (g of groups; track g.dateIso) {
+                            <div class="flex flex-col gap-2">
+                              <h4 class="text-xs font-semibold text-slate-600">{{ g.dateLabel }}</h4>
+                              <div class="border border-slate-200 rounded-xl overflow-x-auto">
+                                <app-doctor-lab-table [tests]="g.tests" emptyText="No lab reports for this patient." (download)="downloadLabReport($event)" />
+                              </div>
+                            </div>
+                          }
+                        </div>
+                      }
+                    }
+                  }
+                </div>
+              }
+            </section>
+          }
         </div>
 
         <div class="px-6 py-4 border-t border-slate-100 flex justify-end gap-3 flex-shrink-0">
@@ -165,8 +213,18 @@ export class HistoryComponent {
   to = signal('');
   suggOpen = signal(false);
   rec = signal<PatientRecord | null>(null);
+  openSections = signal<Set<string>>(new Set());
+  readonly sections = [
+    { key: 'patient', num: 1, title: 'Patient Details' },
+    { key: 'doctor', num: 2, title: 'Doctor Review' },
+    { key: 'dietitian', num: 3, title: 'Dietitian Review' },
+    { key: 'nurse', num: 4, title: 'Nurse Confirmation' },
+    { key: 'consumption', num: 5, title: 'Consumption Log' },
+    { key: 'lab', num: 6, title: 'Lab Reports' }
+  ] as const;
   foodCodes = signal<Record<string, string>>({});
   error = signal('');
+  labGroups = (tests: LabTest[]) => groupLabTestsByDay(tests);
 
   rows = computed(() => {
     const q = this.search().trim().toUpperCase(), f = this.from(), t = this.to();
@@ -201,7 +259,26 @@ export class HistoryComponent {
   pick(ip: string) { this.search.set(ip); this.suggOpen.set(false); }
   closeSugg() { setTimeout(() => this.suggOpen.set(false), 180); }
 
-  openRecord(r: HistoryRow) { this.api.record(r.orderId).subscribe({ next: x => this.rec.set(x), error: e => this.error.set(errMsg(e)) }); }
+  isOpen(key: string): boolean { return this.openSections().has(key); }
+  toggleSection(key: string) {
+    const next = new Set(this.openSections());
+    if (next.has(key)) next.delete(key); else next.add(key);
+    this.openSections.set(next);
+  }
+
+  openRecord(r: HistoryRow) { this.openSections.set(new Set()); this.api.record(r.orderId).subscribe({ next: x => this.rec.set(x), error: e => this.error.set(errMsg(e)) }); }
+
+  downloadLabReport(f: LabTestReportFile) {
+    this.api.downloadLabReport(f.id).subscribe({
+      next: blob => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = f.fileName;
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      },
+      error: e => this.error.set(errMsg(e, 'Could not download report file.'))
+    });
+  }
 
   patientRows(r: PatientRecord): [string, string][] {
     return [['UHID No', r.uhid], ['IP No', r.ipNo], ['Department', r.department], ['Ward', r.ward], ['Bed No', r.bed], ['Record Date', isoToDisp(r.date)],
@@ -222,6 +299,18 @@ export class HistoryComponent {
     L.push('', 'NURSE CONFIRMATION', '-'.repeat(40), r.confirmationText, '', 'CONSUMPTION LOG', '-'.repeat(40));
     if (r.consumption.length) r.consumption.forEach(l => L.push(`Day ${l.day} · ${l.slot} — ${l.food} — ${!l.delivered ? 'Not delivered yet' : l.response || 'Awaiting nurse report'}${l.response && l.response !== 'Fully consumed' && l.reason ? ' (' + l.reason + ')' : ''}`));
     else L.push('No consumption reports on record.');
+    L.push('', 'LAB REPORTS', '-'.repeat(40));
+    if (r.labReports.length) {
+      for (const g of this.labGroups(r.labReports)) {
+        L.push(g.dateLabel);
+        for (const t of g.tests) {
+          const files = t.reportFiles.length
+            ? t.reportFiles.map(f => `${f.fileName} (${dateTimeOf(f.uploadedAtUtc)})`).join(', ')
+            : 'Awaiting upload';
+          L.push(`  #${t.orderNo} | ${dateTimeOf(t.requestedAtUtc)} | ${t.testName}${t.isMandatory ? '*' : ''} | ${files}`);
+        }
+      }
+    } else L.push('No lab reports for this patient.');
     const url = URL.createObjectURL(new Blob([L.join('\n')], { type: 'text/plain;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url; a.download = `${r.ipNo}-complete-record.txt`;

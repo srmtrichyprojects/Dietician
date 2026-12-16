@@ -85,6 +85,30 @@ public static class OrderRules
         return d >= 1 && d <= Math.Max(1, o.Days) ? d : null;
     }
 
+    /// <summary>
+    /// Dynamic Dietitian workflow status for today's calendar date:
+    /// Pending / Sent to nurse / Yet to freeze / Queried / Freezed.
+    /// </summary>
+    public static string DietitianStatus(DietOrder o, DateOnly today, bool hasPendingQuery = false)
+    {
+        if (!o.ChartPrescribed) return "Pending";
+        if (o.Mode == FeedingMode.Oral && o.Confirmation == ConfirmationStatus.Declined && !o.Frozen && hasPendingQuery) return "Queried";
+        if (o.PlanningMode == PlanningMode.DayByDay && o.Mode != FeedingMode.Npo)
+        {
+            if (o.Frozen)
+            {
+                var dayN = Math.Clamp(today.DayNumber - o.StartDate.DayNumber + 1, 1, Math.Max(1, o.Days));
+                return o.PlanItems.Any(i => i.DayNumber == dayN) ? "Freezed" : "Pending";
+            }
+            if (o.Mode == FeedingMode.Oral && o.Confirmation == ConfirmationStatus.Pending) return "Sent to nurse";
+            return "Yet to freeze";
+        }
+        if (o.Frozen) return "Freezed";
+        if (o.Mode == FeedingMode.Oral && o.Confirmation == ConfirmationStatus.Pending) return "Sent to nurse";
+        if (o.Mode == FeedingMode.Npo) return "Sent to nurse";
+        return "Yet to freeze";
+    }
+
     /// <summary>For active non-NPO DayByDay orders, returns today's missing day number or (after 6 pm IST) tomorrow's missing day number.</summary>
     public static int? PendingDayNumber(DietOrder o, DateTime utcNow)
     {
@@ -102,6 +126,31 @@ public static class OrderRules
         }
         return null;
     }
+
+    // ───────── Dietitian edit window (10 minutes after a meal is sent to the kitchen) ─────────
+    public const int EditWindowMinutes = 10;
+
+    /// <summary>00:00 IST of a calendar date, expressed in UTC.</summary>
+    public static DateTime IstDayStartUtc(DateOnly d) => DateTime.SpecifyKind(d.ToDateTime(TimeOnly.MinValue).AddHours(-5.5), DateTimeKind.Utc);
+
+    /// <summary>The moment a (day, slot) meal is released to the kitchen: the later of "now / freeze time" and the start of its date.</summary>
+    public static DateTime ReleaseTimeUtc(DietOrder o, int day, DateTime sentAtUtc)
+    {
+        var start = IstDayStartUtc(o.StartDate.AddDays(day - 1));
+        return sentAtUtc > start ? sentAtUtc : start;
+    }
+
+    public static DateTime? MealLockAtUtc(MealTracking m)
+    {
+        var sent = m.SentToKitchenAtUtc ?? m.CreatedAt;
+        return sent.AddMinutes(EditWindowMinutes);
+    }
+
+    /// <summary>True when the dietitian can no longer edit this meal: already dispatched, or more than 10 minutes since it was sent to the kitchen.</summary>
+    public static bool IsMealLocked(MealTracking? m, DateTime utcNow) =>
+        m != null && (m.Stage >= MealStage.Dispatched || utcNow > MealLockAtUtc(m)!.Value);
+
+    public static bool IsIcuOrPostSurgery(DietOrder o) => o.PatientType is PatientType.Icu or PatientType.PostSurgery;
 
     /// <summary>What the dietitian provides for a specific day and slot.</summary>
     public static string FoodFor(DietOrder o, int day, MealSlot slot)

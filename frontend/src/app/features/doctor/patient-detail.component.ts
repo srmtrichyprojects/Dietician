@@ -1,14 +1,17 @@
 import { NavService } from '../../core/nav.service';
+import { NgTemplateOutlet } from '@angular/common';
 import { Component, OnDestroy, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ConfirmService } from '../../core/confirm.service';
 import { ApiService } from '../../core/api.service';
 import { errMsg } from '../../core/auth.interceptor';
+import { download, makePdf } from '../../core/export';
 import { CostCategory, FeedingMode, FoodStatus, LabTest, LabTestPriority, LabTestReportFile, Lookups, Patient, PatientType } from '../../core/models';
 import { PollService } from '../../core/poll.service';
-import { dateTimeOf, isoToDisp } from '../../core/util';
+import { dateTimeOf, groupLabTestsByDay, isoToDisp, localIsoDate } from '../../core/util';
 import { FoodStatusComponent } from '../../shared/food-status.component';
 import { IconComponent } from '../../shared/icon.component';
+import { DoctorLabTableComponent } from './doctor-lab-table.component';
 
 const DIV_LABEL: Record<CostCategory, string> = { Free: 'Free of cost', Payable: 'Payable', Subsidized: 'Subsidized' };
 const PATIENT_TYPES: { value: PatientType; label: string }[] = [
@@ -19,7 +22,8 @@ const NPO_REASONS = ['Pre-operative', 'Post-operative', 'GI Bleeding', 'Aspirati
 
 @Component({
   selector: 'app-patient-detail',
-  imports: [FormsModule, IconComponent, FoodStatusComponent],
+  imports: [FormsModule, NgTemplateOutlet, IconComponent, FoodStatusComponent, DoctorLabTableComponent],
+  host: { '(document:click)': 'downloadMenu.set(null)' },
   template: `
   <div class="flex flex-col gap-6">
     <div>
@@ -36,10 +40,10 @@ const NPO_REASONS = ['Pre-operative', 'Post-operative', 'GI Bleeding', 'Aspirati
         <app-icon name="back" size="w-4 h-4" /> Back
       </button>
 
-      <div class="flex items-center gap-2 border-b border-slate-200">
+      <div class="flex items-center gap-2 border-b border-slate-200 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         @for (t of tabDefs; track t.key) {
           <button type="button" (click)="activeTab.set(t.key)"
-            class="flex items-center gap-2 px-3 py-3 text-sm font-semibold border-b-2 -mb-px transition-colors"
+            class="flex items-center gap-2 px-3 py-3 text-sm font-semibold border-b-2 -mb-px whitespace-nowrap transition-colors"
             [class]="activeTab() === t.key ? 'border-emerald-600 text-emerald-700' : 'border-transparent text-slate-500 hover:text-slate-800'">
             <app-icon [name]="t.icon" size="w-4 h-4" /> {{ t.label }}
             @if (t.key === 'status' && p.prescribed) { <span class="w-2 h-2 rounded-full bg-emerald-500"></span> }
@@ -75,6 +79,16 @@ const NPO_REASONS = ['Pre-operative', 'Post-operative', 'GI Bleeding', 'Aspirati
                 <span class="text-xs text-slate-400 block mb-1">Clinical notes</span>
                 @if (ord.clinicalNotes) { <p class="text-slate-800 font-medium leading-relaxed">{{ ord.clinicalNotes }}</p> }
                 @else { <p class="text-slate-400 italic">No notes entered</p> }
+              </div>
+              <div>
+                <span class="text-xs text-slate-400 block mb-0.5">Food allergy</span>
+                @if (ord.foodAllergy) { <span class="text-slate-800 font-medium">{{ ord.foodAllergy }}</span> }
+                @else { <span class="text-slate-400 italic">—</span> }
+              </div>
+              <div>
+                <span class="text-xs text-slate-400 block mb-0.5">Drug allergy</span>
+                @if (ord.drugAllergy) { <span class="text-slate-800 font-medium">{{ ord.drugAllergy }}</span> }
+                @else { <span class="text-slate-400 italic">—</span> }
               </div>
               <div class="sm:col-span-2">
                 <span class="text-xs text-slate-400 block mb-1">Diet Prescription</span>
@@ -117,6 +131,16 @@ const NPO_REASONS = ['Pre-operative', 'Post-operative', 'GI Bleeding', 'Aspirati
             <span class="text-xs text-slate-500 font-medium">Clinical notes</span>
             <textarea class="input resize-none" rows="3" name="notes" [(ngModel)]="notes" placeholder="Enter observations or instructions…"></textarea>
           </label>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label class="flex flex-col gap-1.5">
+              <span class="text-xs text-slate-500 font-medium">Food allergy</span>
+              <input class="input" type="text" name="foodAllergy" [(ngModel)]="foodAllergy" placeholder="e.g. Peanuts, shellfish (optional)" />
+            </label>
+            <label class="flex flex-col gap-1.5">
+              <span class="text-xs text-slate-500 font-medium">Drug allergy</span>
+              <input class="input" type="text" name="drugAllergy" [(ngModel)]="drugAllergy" placeholder="e.g. Penicillin, sulfa (optional)" />
+            </label>
+          </div>
 
           <div class="flex flex-col gap-2">
             <span class="text-xs text-slate-500 font-medium">Diet Prescription</span>
@@ -245,7 +269,7 @@ const NPO_REASONS = ['Pre-operative', 'Post-operative', 'GI Bleeding', 'Aspirati
             <p class="text-sm text-slate-500">Doctor review placed for {{ p.name }}. Waiting for the dietitian to prescribe the chart.</p>
           </div>
         }
-      } @else if (activeTab() === 'labs') {
+      } @else if (activeTab() === 'investigation') {
         <div class="card p-5 flex flex-col gap-4">
           <div class="flex items-center justify-between gap-3 flex-wrap">
             <div>
@@ -258,13 +282,23 @@ const NPO_REASONS = ['Pre-operative', 'Post-operative', 'GI Bleeding', 'Aspirati
           @if (draftTests().length) {
             <div class="flex flex-col gap-2.5">
               @for (r of draftTests(); track r; let i = $index) {
-                <div class="grid gap-2 items-center" style="grid-template-columns: 1.5fr 1.5fr .9fr auto">
+                <div class="grid grid-cols-1 sm:grid-cols-[1.4fr_1.4fr_0.75fr_auto_auto] gap-2 items-center">
                   <input class="input py-1.5" type="text" [(ngModel)]="r.testName" name="lt{{ i }}" placeholder="Test name *" aria-label="Test name" />
                   <input class="input py-1.5" type="text" [(ngModel)]="r.instruction" name="li{{ i }}" placeholder="Instruction (optional)" aria-label="Instruction" />
                   <select class="input py-1.5" [(ngModel)]="r.priority" name="lp{{ i }}" aria-label="Priority">
                     @for (pr of labPriorities; track pr) { <option [value]="pr">{{ pr }}</option> }
                   </select>
-                  <button type="button" class="text-slate-400 hover:text-red-600 p-1.5" aria-label="Remove test" (click)="removeDraftTest(i)"><app-icon name="x" size="w-4 h-4" /></button>
+                  <div class="flex items-center justify-between sm:justify-start gap-2 px-1">
+                    <span class="text-xs font-medium text-slate-600">Mandatory</span>
+                    <button type="button" role="switch" [attr.aria-checked]="r.isMandatory" [attr.aria-label]="'Mandatory test ' + (i + 1)"
+                      (click)="r.isMandatory = !r.isMandatory"
+                      class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      [class]="r.isMandatory ? 'bg-emerald-600' : 'bg-slate-200'">
+                      <span class="inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform"
+                        [class]="r.isMandatory ? 'translate-x-6' : 'translate-x-1'"></span>
+                    </button>
+                  </div>
+                  <button type="button" class="text-slate-400 hover:text-red-600 p-1.5 justify-self-end" aria-label="Remove test" (click)="removeDraftTest(i)"><app-icon name="x" size="w-4 h-4" /></button>
                 </div>
               }
             </div>
@@ -277,44 +311,105 @@ const NPO_REASONS = ['Pre-operative', 'Post-operative', 'GI Bleeding', 'Aspirati
 
         <div class="card overflow-hidden">
           <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-            <h3 class="font-semibold text-slate-800">Requested Lab Tests</h3>
-            <span class="text-xs text-slate-400">{{ sortedLabTests().length }} test{{ sortedLabTests().length === 1 ? '' : 's' }}</span>
+            <h3 class="font-semibold text-slate-800">Investigation</h3>
+            <span class="text-xs text-slate-400">{{ todayLabTests().length }} test{{ todayLabTests().length === 1 ? '' : 's' }}</span>
           </div>
-          <div class="overflow-x-auto overflow-y-hidden">
-            <table class="w-full">
-              <thead><tr class="bg-slate-50 border-b border-slate-200">
-                <th class="th">Order</th><th class="th">Test name</th><th class="th">Instruction</th><th class="th">Priority</th><th class="th">Status</th><th class="th">Report</th><th class="th">Requested at</th>
-              </tr></thead>
-              <tbody class="divide-y divide-slate-100">
-                @for (t of sortedLabTests(); track t.id) {
-                  <tr class="hover:bg-slate-50 transition-colors">
-                    <td class="px-4 py-3.5 text-sm font-mono text-slate-600 whitespace-nowrap">{{ t.sortOrder }}</td>
-                    <td class="px-4 py-3.5 text-sm font-semibold text-slate-800">{{ t.testName }}</td>
-                    <td class="px-4 py-3.5 text-sm text-slate-600">{{ t.instruction || '—' }}</td>
-                    <td class="px-4 py-3.5 whitespace-nowrap"><span class="chip" [class]="priorityChip(t.priority)">{{ t.priority }}</span></td>
-                    <td class="px-4 py-3.5 whitespace-nowrap"><span class="chip" [class]="t.status === 'Reported' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'">{{ t.status }}</span></td>
-                    <td class="px-4 py-3.5 text-sm">
-                      @if (t.status === 'Reported' && t.reportFiles.length) {
-                        <div class="flex flex-col gap-1">
-                          @for (f of t.reportFiles; track f.id) {
-                            <button type="button" (click)="downloadLabReport(f)" class="text-left text-xs font-medium text-emerald-700 hover:text-emerald-900 underline decoration-dotted underline-offset-2">{{ f.fileName }}</button>
-                          }
-                        </div>
-                      } @else { <span class="text-slate-400">—</span> }
-                    </td>
-                    <td class="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">{{ labDate(t.requestedAtUtc) }}</td>
-                  </tr>
-                } @empty {
-                  <tr><td colspan="7" class="px-5 py-10 text-center text-sm text-slate-400">No lab tests requested</td></tr>
-                }
-              </tbody>
-            </table>
+          <app-doctor-lab-table [tests]="todayLabTests()" emptyText="No tests ordered today." (download)="downloadLabReport($event)" />
+        </div>
+        <p class="text-xs text-slate-500"><span class="text-red-600">*</span> Mandatory test</p>
+      } @else if (activeTab() === 'reports') {
+        <div class="flex items-center justify-between gap-3 flex-wrap">
+          <div class="flex items-center gap-3">
+            <h3 class="font-semibold text-slate-800">Lab Reports</h3>
+            <span class="text-xs text-slate-400">{{ labTests().length }} test{{ labTests().length === 1 ? '' : 's' }}</span>
+          </div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button type="button" (click)="openAllLabReports()"
+              class="inline-flex items-center justify-center gap-2 text-sm font-semibold px-4 py-2 rounded-xl border border-emerald-600 text-emerald-700 hover:bg-emerald-50 transition-colors">
+              View all
+            </button>
+            <div class="relative" (click)="$event.stopPropagation()">
+              <button type="button" (click)="toggleDownloadMenu('header')" class="btn-primary py-2 px-4">
+                <app-icon name="download" size="w-4 h-4" /> Download
+              </button>
+              @if (downloadMenu() === 'header') {
+                <div class="absolute right-0 top-full mt-2 w-64 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-30 fade-in">
+                  <ng-container *ngTemplateOutlet="downloadOptions" />
+                </div>
+              }
+            </div>
           </div>
         </div>
+        @if (labError()) { <p class="text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">{{ labError() }}</p> }
+        @if (!labReportGroups().length) {
+          <div class="card p-10 text-center text-sm text-slate-400">No lab tests ordered for this patient.</div>
+        } @else {
+          @for (g of labReportGroups(); track g.dateIso) {
+            <div class="flex flex-col gap-2">
+              <h4 class="text-sm font-semibold text-slate-700">{{ g.dateLabel }}</h4>
+              <div class="card overflow-hidden">
+                <app-doctor-lab-table [tests]="g.tests" emptyText="No lab tests ordered for this patient." (download)="downloadLabReport($event)" />
+              </div>
+            </div>
+          }
+          <p class="text-xs text-slate-500"><span class="text-red-600">*</span> Mandatory test</p>
+        }
       } @else {
         <app-food-status [order]="p.order" [patientId]="p.id" />
       }
     </div>
+
+    <!-- All Lab Reports modal -->
+    @if (showAllReports()) {
+      <div class="fixed inset-0 bg-slate-900/40 flex items-center justify-center z-50 p-0 sm:p-4" (click)="closeAllLabReports()">
+        <div class="bg-white w-full h-full sm:h-auto sm:max-h-[90vh] sm:max-w-4xl sm:rounded-2xl shadow-xl border border-slate-200 flex flex-col overflow-hidden fade-in" (click)="$event.stopPropagation()">
+          <div class="shrink-0 px-5 sm:px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+            <div>
+              <h3 class="text-lg font-bold text-slate-900">All Lab Reports</h3>
+              <p class="text-xs sm:text-sm text-slate-500 mt-0.5">{{ p.name }} · <span class="font-mono text-emerald-700">{{ p.uhid }}</span></p>
+            </div>
+            <button type="button" (click)="closeAllLabReports()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600" aria-label="Close"><app-icon name="x" /></button>
+          </div>
+          <div class="flex-1 overflow-y-auto p-4 sm:p-6" style="min-height:0">
+            @if (labError()) { <p class="text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2 mb-3">{{ labError() }}</p> }
+            <div class="border border-slate-200 rounded-xl overflow-hidden">
+              <app-doctor-lab-table [tests]="allLabTestsDesc()" emptyText="No lab tests ordered for this patient." (download)="downloadLabReport($event)" />
+            </div>
+            @if (allLabTestsDesc().length) {
+              <p class="text-xs text-slate-500 mt-2"><span class="text-red-600">*</span> Mandatory test</p>
+            }
+          </div>
+          <div class="shrink-0 border-t border-slate-200 bg-white px-5 sm:px-6 py-4 flex items-center justify-end gap-3">
+            <div class="relative" (click)="$event.stopPropagation()">
+              <button type="button" (click)="toggleDownloadMenu('modal')" class="btn-primary">
+                <app-icon name="download" size="w-4 h-4" /> Download
+              </button>
+              @if (downloadMenu() === 'modal') {
+                <div class="absolute right-0 bottom-full mb-2 w-64 bg-white border border-slate-200 rounded-xl shadow-lg py-1.5 z-30 fade-in">
+                  <ng-container *ngTemplateOutlet="downloadOptions" />
+                </div>
+              }
+            </div>
+            <button type="button" class="btn-outline" (click)="closeAllLabReports()">Close</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <ng-template #downloadOptions>
+      <button type="button" (click)="downloadSummaryPdf()"
+        class="w-full text-left px-4 py-2.5 text-sm text-slate-700 hover:bg-emerald-50 hover:text-emerald-800 transition-colors">
+        Summary PDF
+      </button>
+      <button type="button" [disabled]="!hasUploadedFiles() || zipDownloading()" (click)="downloadAllLabZip()"
+        class="w-full text-left px-4 py-2.5 text-sm transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+        [class]="hasUploadedFiles() ? 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-800' : 'text-slate-400'">
+        <span class="block">{{ zipDownloading() ? 'Preparing ZIP…' : 'All report files (ZIP)' }}</span>
+        @if (!hasUploadedFiles()) {
+          <span class="block text-xs text-slate-400 mt-0.5">No uploaded files to download</span>
+        }
+      </button>
+    </ng-template>
 
     <!-- review preview -->
     @if (preview()) {
@@ -354,6 +449,16 @@ const NPO_REASONS = ['Pre-operative', 'Post-operative', 'GI Bleeding', 'Aspirati
                   <span class="text-xs text-slate-400 block mb-1">Clinical notes</span>
                   @if (notes) { <p class="text-slate-800 font-medium leading-relaxed">{{ notes }}</p> }
                   @else { <p class="text-slate-400 italic">No notes entered</p> }
+                </div>
+                <div>
+                  <span class="text-xs text-slate-400 block mb-0.5">Food allergy</span>
+                  @if (foodAllergy.trim()) { <span class="text-slate-800 font-medium">{{ foodAllergy.trim() }}</span> }
+                  @else { <span class="text-slate-400 italic">—</span> }
+                </div>
+                <div>
+                  <span class="text-xs text-slate-400 block mb-0.5">Drug allergy</span>
+                  @if (drugAllergy.trim()) { <span class="text-slate-800 font-medium">{{ drugAllergy.trim() }}</span> }
+                  @else { <span class="text-slate-400 italic">—</span> }
                 </div>
                 <div class="sm:col-span-2">
                   <span class="text-xs text-slate-400 block mb-1">Diet Prescription</span>
@@ -413,12 +518,13 @@ export class PatientDetailComponent implements OnDestroy {
   id = input.required<string>();
   tab = input<string | undefined>();
 
-  tabDefs: { key: 'plan' | 'labs' | 'status'; label: string; icon: string }[] = [
+  tabDefs: { key: 'plan' | 'investigation' | 'reports' | 'status'; label: string; icon: string }[] = [
     { key: 'plan', label: 'Diet Planning', icon: 'plan' },
-    { key: 'labs', label: 'Lab Records', icon: 'history' },
-    { key: 'status', label: 'Food Status', icon: 'status' }
+    { key: 'investigation', label: 'Investigation', icon: 'lab' },
+    { key: 'reports', label: 'Lab Reports', icon: 'history' },
+    { key: 'status', label: 'Food status', icon: 'status' }
   ];
-  labPriorities: LabTestPriority[] = ['Normal', 'Urgent', 'Critical'];
+  labPriorities: LabTestPriority[] = ['Low', 'High'];
   modes: { key: FeedingMode; label: string; icon: string }[] = [
     { key: 'Oral', label: 'Oral Diet', icon: 'oral' }, { key: 'Parenteral', label: 'Parenteral Nutrition', icon: 'pn' },
     { key: 'Enteral', label: 'Enteral Feeding', icon: 'ef' }, { key: 'Npo', label: 'NPO', icon: 'npo' }];
@@ -432,17 +538,24 @@ export class PatientDetailComponent implements OnDestroy {
   patient = signal<Patient | null>(null);
   lookups = signal<Lookups | null>(null);
   loadError = signal('');
-  activeTab = signal<'plan' | 'labs' | 'status'>('plan');
+  activeTab = signal<'plan' | 'investigation' | 'reports' | 'status'>('plan');
 
   labTests = signal<LabTest[]>([]);
-  draftTests = signal<{ testName: string; instruction: string; priority: LabTestPriority; sortOrder: number }[]>([]);
+  draftTests = signal<{ testName: string; instruction: string; priority: LabTestPriority; isMandatory: boolean; sortOrder: number }[]>([]);
   labSaving = signal(false);
   labError = signal('');
-  labDate = dateTimeOf;
-  sortedLabTests = computed(() => {
-    const rank: Record<LabTestPriority, number> = { Critical: 0, Urgent: 1, Normal: 2 };
-    return [...this.labTests()].sort((a, b) => rank[a.priority] - rank[b.priority] || a.sortOrder - b.sortOrder || a.id - b.id);
+  showAllReports = signal(false);
+  downloadMenu = signal<'header' | 'modal' | null>(null);
+  zipDownloading = signal(false);
+  hasUploadedFiles = computed(() => this.labTests().some(t => t.reportFiles.length > 0));
+  allLabTestsDesc = computed(() => [...this.labTests()].sort((a, b) => b.orderNo - a.orderNo || b.id - a.id));
+  todayLabTests = computed(() => {
+    const todayIso = localIsoDate(new Date());
+    return [...this.labTests()]
+      .filter(t => localIsoDate(t.requestedAtUtc) === todayIso)
+      .sort((a, b) => a.orderNo - b.orderNo || a.id - b.id);
   });
+  labReportGroups = computed(() => groupLabTestsByDay(this.labTests()));
 
   // prescription form
   mode = signal<FeedingMode | null>(null);
@@ -453,6 +566,8 @@ export class PatientDetailComponent implements OnDestroy {
   subType = signal<string | null>(null);
   patientType: PatientType | null = null;
   notes = '';
+  foodAllergy = '';
+  drugAllergy = '';
   durationDays: number | null = null;
   remarks = '';
   dietitianId: number | null = null;
@@ -494,7 +609,15 @@ export class PatientDetailComponent implements OnDestroy {
   constructor() {
     this.api.lookups().subscribe(l => this.lookups.set(l));
     // open the right tab and (re)load whenever the route changes
-    effect(() => { const t = this.tab(); this.activeTab.set(t === 'status' ? 'status' : t === 'labs' ? 'labs' : 'plan'); });
+    effect(() => {
+      const t = this.tab();
+      this.activeTab.set(
+        t === 'status' ? 'status'
+        : t === 'reports' ? 'reports'
+        : (t === 'investigation' || t === 'labs') ? 'investigation'
+        : 'plan'
+      );
+    });
     effect(() => { this.id(); untracked(() => { this.resetForm(); this.patient.set(null); this.load(); }); });
     // keep the Food Status live: reload on every poll
     effect(() => { this.poll.tick(); untracked(() => { if (this.patient()) this.load(); }); });
@@ -513,14 +636,17 @@ export class PatientDetailComponent implements OnDestroy {
 
   private resetForm() {
     this.mode.set(null); this.division.set(null); this.dietQuery.set(''); this.dietName.set(null); this.subType.set(null);
-    this.showSugg.set(false); this.patientType = null; this.notes = ''; this.durationDays = null; this.remarks = ''; this.dietitianId = null;
+    this.showSugg.set(false); this.patientType = null; this.notes = ''; this.foodAllergy = ''; this.drugAllergy = ''; this.durationDays = null; this.remarks = ''; this.dietitianId = null;
     this.preview.set(false); this.confirmed.set(false); this.editingOrder.set(false); this.error.set('');
     this.draftTests.set([]); this.labError.set(''); this.labTests.set([]);
+    this.showAllReports.set(false); this.downloadMenu.set(null); this.zipDownloading.set(false);
   }
 
   startEditOrder(o: FoodStatus) {
     this.patientType = o.patientType;
     this.notes = o.clinicalNotes || '';
+    this.foodAllergy = o.foodAllergy || '';
+    this.drugAllergy = o.drugAllergy || '';
     this.durationDays = o.days;
     this.dietitianId = o.assignedDietitianId;
     this.remarks = o.remarks || '';
@@ -542,14 +668,9 @@ export class PatientDetailComponent implements OnDestroy {
 
   addDraftTest() {
     this.labError.set('');
-    this.draftTests.update(rows => [...rows, { testName: '', instruction: '', priority: 'Normal', sortOrder: rows.length + 1 }]);
+    this.draftTests.update(rows => [...rows, { testName: '', instruction: '', priority: 'Low', isMandatory: false, sortOrder: rows.length + 1 }]);
   }
   removeDraftTest(i: number) { this.draftTests.update(rows => rows.filter((_, idx) => idx !== i)); }
-  priorityChip(p: LabTestPriority) {
-    return p === 'Critical' ? 'bg-red-50 text-red-700 border-red-200'
-      : p === 'Urgent' ? 'bg-amber-50 text-amber-700 border-amber-200'
-      : 'bg-slate-100 text-slate-600 border-slate-200';
-  }
   async submitLabTests() {
     const p = this.patient(); if (!p) return;
     const rows = this.draftTests(); if (rows.length === 0) return;
@@ -564,6 +685,7 @@ export class PatientDetailComponent implements OnDestroy {
       testName: r.testName.trim(),
       instruction: r.instruction.trim() || null,
       priority: r.priority,
+      isMandatory: r.isMandatory,
       sortOrder: i + 1
     }))).subscribe({
       next: list => { this.labSaving.set(false); this.draftTests.set([]); this.labTests.set(list); },
@@ -579,6 +701,53 @@ export class PatientDetailComponent implements OnDestroy {
         document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
       },
       error: e => this.labError.set(errMsg(e, 'Could not download report file.'))
+    });
+  }
+
+  openAllLabReports() { this.downloadMenu.set(null); this.showAllReports.set(true); }
+  closeAllLabReports() { this.downloadMenu.set(null); this.showAllReports.set(false); }
+  toggleDownloadMenu(where: 'header' | 'modal') { this.downloadMenu.update(cur => cur === where ? null : where); }
+
+  downloadSummaryPdf() {
+    const p = this.patient(); if (!p) return;
+    this.downloadMenu.set(null);
+    const todayIso = localIsoDate(new Date());
+    const dateCompact = todayIso.replace(/-/g, '');
+    const generated = `${isoToDisp(todayIso)} ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`;
+    const tests = this.allLabTestsDesc();
+    const rows = tests.length
+      ? tests.map(t => [
+          String(t.orderNo),
+          dateTimeOf(t.requestedAtUtc),
+          `${t.testName}${t.isMandatory ? ' *' : ''}`,
+          t.reportFiles.length ? t.reportFiles.map(f => f.fileName).join('\n') : 'Awaiting upload',
+          t.reportFiles.length ? t.reportFiles.map(f => dateTimeOf(f.uploadedAtUtc)).join('\n') : '-'
+        ])
+      : [['-', '-', 'No lab tests ordered for this patient.', '-', '-']];
+    const bytes = makePdf(
+      'Lab Reports',
+      `Patient: ${p.name} | UHID: ${p.uhid} | IP No: ${p.ipNo} | Generated: ${generated}`,
+      ['Order No', 'Ordered at', 'Test name', 'Uploaded document', 'Uploaded at'],
+      rows,
+      [70, 120, 210, 210, 120]
+    );
+    download(`LabReports_${p.uhid}_${dateCompact}.pdf`, new Uint8Array(bytes), 'application/pdf');
+  }
+
+  downloadAllLabZip() {
+    const p = this.patient(); if (!p || !this.hasUploadedFiles() || this.zipDownloading()) return;
+    this.downloadMenu.set(null);
+    this.zipDownloading.set(true); this.labError.set('');
+    const dateCompact = localIsoDate(new Date()).replace(/-/g, '');
+    this.api.downloadLabReportsZip(p.id).subscribe({
+      next: blob => {
+        this.zipDownloading.set(false);
+        download(`LabFiles_${p.uhid}_${dateCompact}.zip`, blob, 'application/zip');
+      },
+      error: e => {
+        this.zipDownloading.set(false);
+        this.labError.set(errMsg(e, 'Could not download lab report files.'));
+      }
     });
   }
 
@@ -600,7 +769,9 @@ export class PatientDetailComponent implements OnDestroy {
     }))) return;
     this.placing.set(true); this.error.set('');
     const body = {
-      patientId: p.id, patientType: this.patientType, clinicalNotes: this.notes, mode: m,
+      patientId: p.id, patientType: this.patientType, clinicalNotes: this.notes,
+      foodAllergy: this.foodAllergy.trim(), drugAllergy: this.drugAllergy.trim(),
+      mode: m,
       division: m === 'Oral' ? this.division() : null, dietName: m === 'Oral' ? this.dietName() : null,
       subType: m === 'Oral' ? null : this.subType(),
       days, assignedDietitianId: this.dietitianId, remarks: this.remarks

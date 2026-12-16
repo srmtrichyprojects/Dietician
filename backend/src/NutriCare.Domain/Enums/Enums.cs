@@ -24,9 +24,9 @@ public enum MealStage { Pending = 0, Prepared = 1, Dispatched = 2, Delivered = 3
 
 public enum ConsumptionResponse { None = 0, Fully = 1, Partially = 2, NotConsumed = 3 }
 
-public enum QueryStatus { Pending = 1, Answered = 2 }
+public enum QueryStatus { Pending = 1, Resolved = 2 }
 
-public enum LabTestPriority { Normal = 1, Urgent = 2, Critical = 3 }
+public enum LabTestPriority { Low = 1, High = 2 }
 
 public enum LabTestStatus { Pending = 1, Reported = 2 }
 
