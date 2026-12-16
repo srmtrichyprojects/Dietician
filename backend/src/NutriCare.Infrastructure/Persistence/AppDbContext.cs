@@ -32,6 +32,9 @@ public class AppDbContext : DbContext, IAppDbContext
     public DbSet<QueryMessage> QueryMessages => Set<QueryMessage>();
     public DbSet<LabTest> LabTests => Set<LabTest>();
     public DbSet<LabTestReportFile> LabTestReportFiles => Set<LabTestReportFile>();
+    public DbSet<LabTestView> LabTestViews => Set<LabTestView>();
+    public DbSet<SensoryRequest> SensoryRequests => Set<SensoryRequest>();
+    public DbSet<SensoryObservation> SensoryObservations => Set<SensoryObservation>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -246,6 +249,7 @@ public class AppDbContext : DbContext, IAppDbContext
             e.Property(x => x.ToRole).HasConversion<string>().HasMaxLength(20);
             e.Property(x => x.Status).HasConversion<string>().HasMaxLength(20);
             e.Property(x => x.Text).HasMaxLength(2000);
+            e.Property(x => x.Subject).HasMaxLength(100);
             e.HasOne(x => x.Patient).WithMany().HasForeignKey(x => x.PatientId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.Ward).WithMany().HasForeignKey(x => x.WardId).OnDelete(DeleteBehavior.Cascade);
             e.HasOne(x => x.CreatedBy).WithMany().HasForeignKey(x => x.CreatedById).OnDelete(DeleteBehavior.Restrict);
@@ -275,6 +279,35 @@ public class AppDbContext : DbContext, IAppDbContext
             e.HasOne(x => x.ReportedByUser).WithMany().HasForeignKey(x => x.ReportedByUserId).OnDelete(DeleteBehavior.SetNull);
             e.HasIndex(x => new { x.PatientId, x.Priority, x.SortOrder });
             e.HasIndex(x => new { x.PatientId, x.OrderNo }).IsUnique();
+            e.Property(x => x.OrderCode).HasMaxLength(40).IsRequired();
+            e.HasIndex(x => x.OrderCode).IsUnique();
+        });
+
+        b.Entity<SensoryRequest>(e =>
+        {
+            e.ToTable("sensory_requests");
+            e.Property(x => x.Slot).HasConversion<string>().HasMaxLength(20);
+            e.HasOne(x => x.RequestedBy).WithMany().HasForeignKey(x => x.RequestedByUserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.Date, x.Slot }).IsUnique();
+        });
+
+        b.Entity<SensoryObservation>(e =>
+        {
+            e.ToTable("sensory_observations");
+            e.Property(x => x.Slot).HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.FoodCode).HasMaxLength(16).IsRequired();
+            e.Property(x => x.FoodName).HasMaxLength(160).IsRequired();
+            e.Property(x => x.Observation).HasMaxLength(1000);
+            e.HasOne(x => x.ObservedBy).WithMany().HasForeignKey(x => x.ObservedByUserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.Date, x.Slot, x.FoodCode, x.FoodName }).IsUnique();
+        });
+
+        b.Entity<LabTestView>(e =>
+        {
+            e.ToTable("lab_test_views");
+            e.HasOne(x => x.LabTest).WithMany().HasForeignKey(x => x.LabTestId).OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.User).WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+            e.HasIndex(x => new { x.LabTestId, x.UserId }).IsUnique();
         });
 
         b.Entity<LabTestReportFile>(e =>

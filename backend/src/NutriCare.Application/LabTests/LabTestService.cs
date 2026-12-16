@@ -12,7 +12,7 @@ public record LabTestDto(
     int Id, int PatientId, string PatientName, string Uhid, string IpNo,
     string TestName, string? Instruction, LabTestPriority Priority,
     int OrderNo, bool IsMandatory, int SortOrder, LabTestStatus Status, string RequestedByDoctorName, DateTime RequestedAtUtc,
-    DateTime? ReportedAtUtc, List<LabTestReportFileDto> ReportFiles);
+    DateTime? ReportedAtUtc, List<LabTestReportFileDto> ReportFiles, string OrderCode = "", bool IsNew = false);
 
 public record CreateLabTestItem(string TestName, string? Instruction, LabTestPriority Priority, bool IsMandatory, int SortOrder);
 public record CreateLabTestsRequest(List<CreateLabTestItem> Tests);
@@ -27,6 +27,7 @@ public interface ILabTestService
     Task<LabTestDto> UploadReportsAsync(int labTestId, List<ReportUploadInput> files, CancellationToken ct);
     Task<ReportFileDownload> DownloadReportAsync(int fileId, CancellationToken ct);
     Task<ReportFileDownload> DownloadAllReportsZipAsync(int patientId, CancellationToken ct);
+    Task MarkSeenAsync(int patientId, CancellationToken ct);   // Dietitian opened the lab records of a patient
 }
 
 public class LabTestService : ILabTestService
@@ -61,7 +62,7 @@ public class LabTestService : ILabTestService
         t.Id, t.PatientId, t.Patient?.Name ?? "", t.Patient?.Uhid ?? "", t.Patient?.IpNo ?? "",
         t.TestName, t.Instruction, t.Priority, t.OrderNo, t.IsMandatory, t.SortOrder, t.Status,
         t.RequestedByDoctor?.FullName ?? "", t.RequestedAtUtc, t.ReportedAtUtc,
-        t.ReportFiles.OrderBy(f => f.Id).Select(f => new LabTestReportFileDto(f.Id, f.FileName, f.ContentType, f.SizeBytes, f.UploadedAtUtc)).ToList());
+        t.ReportFiles.OrderBy(f => f.Id).Select(f => new LabTestReportFileDto(f.Id, f.FileName, f.ContentType, f.SizeBytes, f.UploadedAtUtc)).ToList(), t.OrderCode);
 
     public async Task<List<LabTestDto>> ListForPatientAsync(int patientId, CancellationToken ct)
     {
@@ -76,7 +77,21 @@ public class LabTestService : ILabTestService
             .ThenBy(x => x.RequestedAtUtc)
             .ThenBy(x => x.Id)
             .ToListAsync(ct);
-        return rows.Select(ToDto).ToList();
+        // red "New" badge for the dietitian: reported tests this user has not opened yet
+        var seen = _me.Role == UserRole.Dietitian
+            ? (await _db.LabTestViews.Where(v => v.UserId == _me.Id && rows.Select(r => r.Id).Contains(v.LabTestId)).Select(v => v.LabTestId).ToListAsync(ct)).ToHashSet()
+            : new HashSet<int>();
+        return rows.Select(t => ToDto(t) with { IsNew = _me.Role == UserRole.Dietitian && t.Status == LabTestStatus.Reported && !seen.Contains(t.Id) }).ToList();
+    }
+
+    public async Task MarkSeenAsync(int patientId, CancellationToken ct)
+    {
+        await EnsurePatientInScopeAsync(patientId, ct);
+        var ids = await _db.LabTests.Where(t => t.PatientId == patientId && t.Status == LabTestStatus.Reported).Select(t => t.Id).ToListAsync(ct);
+        var seen = (await _db.LabTestViews.Where(v => v.UserId == _me.Id && ids.Contains(v.LabTestId)).Select(v => v.LabTestId).ToListAsync(ct)).ToHashSet();
+        foreach (var id in ids.Where(i => !seen.Contains(i)))
+            _db.LabTestViews.Add(new LabTestView { LabTestId = id, UserId = _me.Id });
+        await _db.SaveChangesAsync(ct);
     }
 
     public async Task<List<LabTestDto>> CreateForPatientAsync(int patientId, CreateLabTestsRequest req, CancellationToken ct)
@@ -87,6 +102,8 @@ public class LabTestService : ILabTestService
 
         var now = DateTime.UtcNow;
         var nextOrderNo = (await _db.LabTests.Where(x => x.PatientId == patientId).MaxAsync(x => (int?)x.OrderNo, ct)) ?? 0;
+        var codePrefix = OrderRules.LabOrderCode(patient.Uhid, now, 0)[..^2];
+        var todayCount = await _db.LabTests.CountAsync(x => x.PatientId == patientId && x.OrderCode.StartsWith(codePrefix), ct);
         foreach (var item in req.Tests)
         {
             var name = (item.TestName ?? "").Trim();
@@ -95,6 +112,7 @@ public class LabTestService : ILabTestService
             var priority = Enum.IsDefined(typeof(LabTestPriority), item.Priority) ? item.Priority : LabTestPriority.Low;
             var instr = string.IsNullOrWhiteSpace(item.Instruction) ? null : item.Instruction.Trim();
             nextOrderNo++;
+            todayCount++;
 
             _db.LabTests.Add(new LabTest
             {
@@ -103,6 +121,7 @@ public class LabTestService : ILabTestService
                 Instruction = instr,
                 Priority = priority,
                 OrderNo = nextOrderNo,
+                OrderCode = OrderRules.LabOrderCode(patient.Uhid, now, todayCount),
                 IsMandatory = item.IsMandatory,
                 SortOrder = item.SortOrder,
                 Status = LabTestStatus.Pending,
@@ -252,7 +271,7 @@ public class LabTestService : ILabTestService
                 var dl = await ReadReportFileAsync(file, ct);
                 var testPart = SafeSegment(test.TestName);
                 var origPart = SafeSegment(dl.FileName);
-                var baseName = $"{test.OrderNo}_{(string.IsNullOrEmpty(testPart) ? "LabTest" : testPart)}_{(string.IsNullOrEmpty(origPart) ? $"file_{file.Id}" : origPart)}";
+                var baseName = $"{test.OrderCode}_{(string.IsNullOrEmpty(testPart) ? "LabTest" : testPart)}_{(string.IsNullOrEmpty(origPart) ? $"file_{file.Id}" : origPart)}";
                 var entryName = baseName;
                 if (!used.Add(entryName))
                 {

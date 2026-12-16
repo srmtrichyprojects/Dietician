@@ -148,6 +148,8 @@ public class MealPlanItem : BaseEntity
     public string Unit { get; set; } = "";
     public int Calories { get; set; }
     public string Instruction { get; set; } = "";
+    /// <summary>Added or changed by a revision after the meal was sent to the kitchen (kitchen highlights this item).</summary>
+    public bool IsRevisedItem { get; set; }
 }
 
 public class DispatchReport : BaseEntity
@@ -216,6 +218,8 @@ public class Query : BaseEntity
     public UserRole FromRole { get; set; }
     public UserRole ToRole { get; set; }
     public string Text { get; set; } = "";
+    /// <summary>Short subject typed when the query is raised (shown in the tables).</summary>
+    public string? Subject { get; set; }
     public QueryStatus Status { get; set; } = QueryStatus.Pending;
     public int? ResolvedById { get; set; }
     public AppUser? ResolvedBy { get; set; }
@@ -241,6 +245,8 @@ public class LabTest : BaseEntity
     public string? Instruction { get; set; }
     public LabTestPriority Priority { get; set; } = LabTestPriority.Low;
     public int OrderNo { get; set; }
+    /// <summary>Readable unique order number: ORD-ddMMyy-&lt;UHID digits&gt;-&lt;counter of that patient's orders that day&gt; (IST date of RequestedAtUtc).</summary>
+    public string OrderCode { get; set; } = "";
     public bool IsMandatory { get; set; }
     public int SortOrder { get; set; }
     public LabTestStatus Status { get; set; } = LabTestStatus.Pending;
@@ -251,6 +257,16 @@ public class LabTest : BaseEntity
     public int? ReportedByUserId { get; set; }
     public AppUser? ReportedByUser { get; set; }
     public ICollection<LabTestReportFile> ReportFiles { get; set; } = new List<LabTestReportFile>();
+}
+
+/// <summary>A dietitian has opened a reported lab test (clears the red "New" badge for that user).</summary>
+public class LabTestView : BaseEntity
+{
+    public int LabTestId { get; set; }
+    public LabTest LabTest { get; set; } = null!;
+    public int UserId { get; set; }
+    public AppUser User { get; set; } = null!;
+    public DateTime SeenAtUtc { get; set; } = DateTime.UtcNow;
 }
 
 public class LabTestReportFile : BaseEntity
@@ -265,4 +281,27 @@ public class LabTestReportFile : BaseEntity
     public DateTime UploadedAtUtc { get; set; } = DateTime.UtcNow;
     public int? UploadedByUserId { get; set; }
     public AppUser? UploadedByUser { get; set; }
+}
+
+/// <summary>Kitchen asked the dietitian for a sensory check of a meal session on a date.</summary>
+public class SensoryRequest : BaseEntity
+{
+    public DateOnly Date { get; set; }
+    public MealSlot Slot { get; set; }
+    public int RequestedByUserId { get; set; }
+    public AppUser RequestedBy { get; set; } = null!;
+    public DateTime RequestedAtUtc { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>The dietitian's sensory observation of one food of a meal session on a date.</summary>
+public class SensoryObservation : BaseEntity
+{
+    public DateOnly Date { get; set; }
+    public MealSlot Slot { get; set; }
+    public string FoodCode { get; set; } = "";
+    public string FoodName { get; set; } = "";
+    public string Observation { get; set; } = "";
+    public int ObservedByUserId { get; set; }
+    public AppUser ObservedBy { get; set; } = null!;
+    public DateTime ObservedAtUtc { get; set; } = DateTime.UtcNow;
 }

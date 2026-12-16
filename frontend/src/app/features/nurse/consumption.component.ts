@@ -27,6 +27,8 @@ const RATINGS: FeedbackRating[] = ['Poor', 'Fair', 'Good', 'Very Good', 'Excelle
       <input class="input w-72" name="q" [ngModel]="q()" (ngModelChange)="q.set($event)" placeholder="Search by UHID, IP No or name…" aria-label="Search" />
     </div>
 
+    @if (error()) { <p class="text-sm text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">{{ error() }}</p> }
+
     <div class="card overflow-hidden">
       <div class="px-5 pt-3 border-b border-slate-100 flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         @for (s of slots(); track s) {
@@ -238,6 +240,7 @@ export class ConsumptionComponent {
   slot = signal('Breakfast');
   q = signal('');
   loaded = signal(false);
+  error = signal('');
   busy = signal<number | null>(null);
   rowError = signal<Record<number, string>>({});
   editing = signal<Set<number>>(new Set());
@@ -257,7 +260,10 @@ export class ConsumptionComponent {
   }
 
   private load() {
-    this.api.meals().subscribe({ next: m => { this.meals.set(m); this.loaded.set(true); }, error: () => this.loaded.set(true) });
+    this.api.meals().subscribe({
+      next: m => { this.meals.set(m); this.error.set(''); this.loaded.set(true); },
+      error: e => { this.error.set(errMsg(e, 'Could not load meals.')); this.loaded.set(true); }
+    });
     this.api.mealFeedbacks().subscribe({ next: f => this.feedbacks.set(f), error: () => {} });
   }
 

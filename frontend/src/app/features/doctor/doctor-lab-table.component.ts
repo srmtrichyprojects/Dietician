@@ -9,8 +9,8 @@ import { dateTimeOf } from '../../core/util';
   <div class="hidden md:block overflow-x-auto overflow-y-hidden">
     <table class="w-full">
       <thead><tr class="bg-slate-50 border-b border-slate-200">
-        <th class="th">Order No</th>
         <th class="th">Ordered at</th>
+        <th class="th">Order No</th>
         <th class="th">Test name</th>
         <th class="th">Uploaded document</th>
         <th class="th">Uploaded at</th>
@@ -18,8 +18,8 @@ import { dateTimeOf } from '../../core/util';
       <tbody class="divide-y divide-slate-100">
         @for (t of tests(); track t.id) {
           <tr class="hover:bg-slate-50 transition-colors align-top">
-            <td class="px-4 py-3.5 text-sm font-mono text-slate-600 whitespace-nowrap">{{ t.orderNo }}</td>
             <td class="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">{{ fmtDateTime(t.requestedAtUtc) }}</td>
+            <td class="px-4 py-3.5 text-xs font-mono text-slate-600 whitespace-nowrap">{{ t.orderCode }}</td>
             <td class="px-4 py-3.5 text-sm font-semibold text-slate-800">{{ t.testName }}@if (t.isMandatory) {<span class="text-red-600">*</span>}</td>
             <td class="px-4 py-3.5 text-sm">
               @if (t.reportFiles.length) {
@@ -60,7 +60,7 @@ import { dateTimeOf } from '../../core/util';
             <p class="text-sm font-semibold text-slate-800">{{ t.testName }}@if (t.isMandatory) {<span class="text-red-600">*</span>}</p>
             <p class="text-xs text-slate-500 mt-0.5">Ordered at: {{ fmtDateTime(t.requestedAtUtc) }}</p>
           </div>
-          <span class="text-xs font-mono text-slate-500 whitespace-nowrap">#{{ t.orderNo }}</span>
+          <span class="text-xs font-mono text-slate-500 whitespace-nowrap">{{ t.orderCode }}</span>
         </div>
         <div class="pt-2 border-t border-slate-100 flex flex-col gap-1.5">
           @if (t.reportFiles.length) {

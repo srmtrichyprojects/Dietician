@@ -21,6 +21,7 @@ export const routes: Routes = [
       { path: 'queries', data: { role: 'Doctor', base: '/doctor' }, loadComponent: () => import('./features/doctor/queries.component').then(m => m.QueriesComponent) },
       { path: 'queries/:id', data: { role: 'Doctor', base: '/doctor' }, loadComponent: () => import('./features/doctor/query-chat.component').then(m => m.QueryChatComponent) },
       { path: 'history', loadComponent: () => import('./features/doctor/history.component').then(m => m.HistoryComponent) },
+      { path: 'history/:orderId', loadComponent: () => import('./features/doctor/history.component').then(m => m.HistoryComponent) },
       { path: 'profile', loadComponent: () => import('./features/doctor/profile.component').then(m => m.ProfileComponent) }
     ]
   },
@@ -34,9 +35,11 @@ export const routes: Routes = [
       { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
       { path: 'dashboard', loadComponent: () => import('./features/dietitian/dashboard.component').then(m => m.DietitianDashboardComponent) },
       { path: 'planning', loadComponent: () => import('./features/dietitian/diet-planning.component').then(m => m.DietPlanningComponent) },
+      { path: 'sensory', loadComponent: () => import('./features/sensory/sensory.component').then(m => m.SensoryComponent) },
       { path: 'queries', data: { role: 'Dietitian', base: '/dietitian' }, loadComponent: () => import('./features/doctor/queries.component').then(m => m.QueriesComponent) },
       { path: 'queries/:id', data: { role: 'Dietitian', base: '/dietitian' }, loadComponent: () => import('./features/doctor/query-chat.component').then(m => m.QueryChatComponent) },
       { path: 'history', loadComponent: () => import('./features/doctor/history.component').then(m => m.HistoryComponent) },
+      { path: 'history/:orderId', loadComponent: () => import('./features/doctor/history.component').then(m => m.HistoryComponent) },
       { path: 'profile', loadComponent: () => import('./features/doctor/profile.component').then(m => m.ProfileComponent) }
     ]
   },
@@ -55,6 +58,7 @@ export const routes: Routes = [
       { path: 'queries', data: { role: 'Nurse', base: '/nurse' }, loadComponent: () => import('./features/doctor/queries.component').then(m => m.QueriesComponent) },
       { path: 'queries/:id', data: { role: 'Nurse', base: '/nurse' }, loadComponent: () => import('./features/doctor/query-chat.component').then(m => m.QueryChatComponent) },
       { path: 'history', loadComponent: () => import('./features/doctor/history.component').then(m => m.HistoryComponent) },
+      { path: 'history/:orderId', loadComponent: () => import('./features/doctor/history.component').then(m => m.HistoryComponent) },
       { path: 'profile', loadComponent: () => import('./features/doctor/profile.component').then(m => m.ProfileComponent) }
     ]
   },
@@ -69,9 +73,10 @@ export const routes: Routes = [
       { path: 'dashboard', loadComponent: () => import('./features/kitchen/kitchen-dashboard.component').then(m => m.KitchenDashboardComponent) },
       { path: 'production', loadComponent: () => import('./features/kitchen/production.component').then(m => m.ProductionComponent) },
       { path: 'dispatch', loadComponent: () => import('./features/kitchen/dispatch.component').then(m => m.DispatchComponent) },
+      { path: 'sensory', loadComponent: () => import('./features/sensory/sensory.component').then(m => m.SensoryComponent) },
       { path: 'queries', data: { role: 'Kitchen', base: '/kitchen' }, loadComponent: () => import('./features/doctor/queries.component').then(m => m.QueriesComponent) },
       { path: 'queries/:id', data: { role: 'Kitchen', base: '/kitchen' }, loadComponent: () => import('./features/doctor/query-chat.component').then(m => m.QueryChatComponent) },
-      { path: 'history', data: { kind: 'kitchen' }, loadComponent: () => import('./features/logistics/batch-history.component').then(m => m.BatchHistoryComponent) },
+      { path: 'history', loadComponent: () => import('./features/kitchen/kitchen-history.component').then(m => m.KitchenHistoryComponent) },
       { path: 'profile', loadComponent: () => import('./features/doctor/profile.component').then(m => m.ProfileComponent) }
     ]
   },

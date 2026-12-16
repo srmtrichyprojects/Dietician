@@ -220,7 +220,13 @@ export class AdminUsersComponent {
   error = signal('');
   saving = signal(false);
 
-  rows = computed(() => this.allUsers().filter(u => u.role === this.tab()));
+  rows = computed(() => {
+    const s = this.search().trim().toLowerCase();
+    return this.allUsers().filter(u =>
+      u.role === this.tab() &&
+      (!s || u.fullName.toLowerCase().includes(s) || u.staffId.toLowerCase().includes(s) || u.email.toLowerCase().includes(s))
+    );
+  });
 
   deptSuggestions = computed(() => {
     const set = new Set<string>(this.departments().map(d => d.name));
@@ -249,8 +255,6 @@ export class AdminUsersComponent {
 
   onSearch(val: string) {
     this.search.set(val);
-    clearTimeout(this.searchTimer);
-    this.searchTimer = setTimeout(() => this.loadUsers(), 200);
   }
 
   private loadMeta() {
@@ -259,7 +263,7 @@ export class AdminUsersComponent {
   }
 
   private loadUsers() {
-    this.api.adminUsers('', this.search().trim()).subscribe({
+    this.api.adminUsers('', '').subscribe({
       next: list => { this.allUsers.set(list); this.loaded.set(true); },
       error: () => this.loaded.set(true)
     });

@@ -25,6 +25,7 @@ public static class DependencyInjection
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<IWorkflowService, WorkflowService>();
         services.AddScoped<ILabTestService, LabTestService>();
+        services.AddScoped<NutriCare.Application.Sensory.ISensoryService, NutriCare.Application.Sensory.SensoryService>();
         services.AddScoped<IAuditLogger, AuditLogger>();
         services.AddScoped<IAdminService, AdminService>();
         return services;

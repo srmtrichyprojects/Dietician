@@ -94,7 +94,7 @@ public class HistoryService : IHistoryService
         var labs = labRows.Select(t => new LabTestDto(
             t.Id, t.PatientId, p.Name, p.Uhid, p.IpNo, t.TestName, t.Instruction, t.Priority, t.OrderNo, t.IsMandatory, t.SortOrder, t.Status,
             t.RequestedByDoctor?.FullName ?? "", t.RequestedAtUtc, t.ReportedAtUtc,
-            t.ReportFiles.OrderBy(f => f.Id).Select(f => new LabTestReportFileDto(f.Id, f.FileName, f.ContentType, f.SizeBytes, f.UploadedAtUtc)).ToList())).ToList();
+            t.ReportFiles.OrderBy(f => f.Id).Select(f => new LabTestReportFileDto(f.Id, f.FileName, f.ContentType, f.SizeBytes, f.UploadedAtUtc)).ToList(), t.OrderCode)).ToList();
 
         return new PatientRecordDto(o.Id, p.Name, p.Uhid, p.IpNo, p.Ward.Department.Name, p.Ward.Name, Labels.Bed(p.Bed), p.Condition, p.Age, p.Sex,
             o.StartDate, Labels.Mode(o.Mode), Labels.Summary(o), o.Days, OrderRules.CurrentDayNumber(o, OrderRules.Today()),

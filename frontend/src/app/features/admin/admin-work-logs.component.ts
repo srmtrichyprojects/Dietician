@@ -1,6 +1,7 @@
 import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api.service';
+import { errMsg } from '../../core/auth.interceptor';
 import { AuditLogItem } from '../../core/models';
 import { PollService } from '../../core/poll.service';
 import { dateTimeOf } from '../../core/util';
@@ -37,6 +38,10 @@ import { IconComponent } from '../../shared/icon.component';
         }
       </div>
     </div>
+
+    @if (error()) {
+      <p class="text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{{ error() }}</p>
+    }
 
     <div class="card overflow-hidden">
       <div class="overflow-x-auto overflow-y-hidden">
@@ -101,6 +106,7 @@ export class AdminWorkLogsComponent {
   items = signal<AuditLogItem[]>([]);
   total = signal(0);
   loaded = signal(false);
+  error = signal('');
 
   totalPages = computed(() => Math.max(1, Math.ceil(this.total() / this.pageSize)));
   rangeStart = computed(() => this.total() === 0 ? 0 : (this.page() - 1) * this.pageSize + 1);
@@ -148,8 +154,8 @@ export class AdminWorkLogsComponent {
       page: this.page(),
       pageSize: this.pageSize
     }).subscribe({
-      next: res => { this.items.set(res.items); this.total.set(res.total); this.loaded.set(true); },
-      error: () => this.loaded.set(true)
+      next: res => { this.items.set(res.items); this.total.set(res.total); this.error.set(''); this.loaded.set(true); },
+      error: e => { this.error.set(errMsg(e, 'Could not load work logs.')); this.loaded.set(true); }
     });
   }
 }

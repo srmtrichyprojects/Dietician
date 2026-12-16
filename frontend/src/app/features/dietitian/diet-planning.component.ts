@@ -8,7 +8,7 @@ import { AuthService } from '../../core/auth.service';
 import { errMsg } from '../../core/auth.interceptor';
 import { Assessment, Chart, Food, LabTest, LabTestPriority, LabTestReportFile, Patient, PlanItemInput, PlanningMode, Ward } from '../../core/models';
 import { PollService } from '../../core/poll.service';
-import { WF_CHIP, WF_LABEL, slotKey, wfStatus } from '../../core/util';
+import { WF_CHIP, WF_LABEL, dateTimeOf, slotKey, wfStatus } from '../../core/util';
 import { ChartPreviewComponent, PreviewData, PreviewRow, blankAssessment, parseAssessment, rupees } from '../../shared/chart-preview.component';
 import { FoodStatusComponent } from '../../shared/food-status.component';
 import { IconComponent } from '../../shared/icon.component';
@@ -18,11 +18,13 @@ import { StatusTrackComponent } from './status-track.component';
 import { MODE_FILTERS, STATUS_FILTERS, applyFilters } from './dietitian-filters';
 
 interface Row { foodItemId: number | null; code: string; name: string; itemsSummary: string; price: number; qty: string; unit: string; cal: string; instruction: string; }
+// serving start (IST) of every meal; a meal can be edited until then
+const SLOT_START: Record<string, [number, number]> = { 'Early Morning': [6, 0], 'Breakfast': [7, 30], 'Mid-Morning': [10, 30], 'Lunch': [12, 30], 'Evening Snack': [16, 0], 'Dinner': [19, 0], 'Bedtime': [21, 30] };
 interface Block { slot: string; time: string; items: Row[]; }
 
 const SLOT_DEFS = [
-  { slot: 'Early Morning', time: '6–7 am' }, { slot: 'Breakfast', time: '8–9 am' }, { slot: 'Mid-Morning', time: '10–11 am' },
-  { slot: 'Lunch', time: '12–2 pm' }, { slot: 'Evening Snack', time: '4–5 pm' }, { slot: 'Dinner', time: '7–9 pm' }, { slot: 'Bedtime', time: '10 pm' }
+  { slot: 'Early Morning', time: '6:00 am' }, { slot: 'Breakfast', time: '7:30 am' }, { slot: 'Mid-Morning', time: '10:30 am' },
+  { slot: 'Lunch', time: '12:30 pm' }, { slot: 'Evening Snack', time: '4:00 pm' }, { slot: 'Dinner', time: '7:00 pm' }, { slot: 'Bedtime', time: '9:30 pm' }
 ];
 const blankRow = (): Row => ({ foodItemId: null, code: '', name: '', itemsSummary: '', price: 0, qty: '1', unit: 'serving', cal: '', instruction: '' });
 const freshBlocks = (): Block[] => SLOT_DEFS.map(d => ({ ...d, items: [blankRow()] }));
@@ -37,6 +39,7 @@ function addDaysLabel(isoDate: string, offset: number): string {
 @Component({
   selector: 'app-diet-planning',
   imports: [FormsModule, RouterLink, IconComponent, DietTableComponent, ChartPreviewComponent, FoodStatusComponent, StatusTrackComponent, WardSelectComponent],
+  styles: [`.num { width: 1.5rem; height: 1.5rem; border-radius: 9999px; background: #059669; color: #fff; font-size: .75rem; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }`],
   template: `
   @if (!sel()) {
     <!-- ───────── patient picker ───────── -->
@@ -129,10 +132,14 @@ function addDaysLabel(isoDate: string, offset: number): string {
         @if (!chart()) { <p class="text-sm text-slate-400">Loading chart…</p> }
         @else {
         <div class="flex flex-col gap-5 min-w-0">
-          <!-- 1 doctor's order -->
-          <section class="card p-5">
-            <h2 class="font-semibold text-slate-800 mb-3">Doctor's Review</h2>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+          <section class="card">
+            <button type="button" (click)="toggleSec('review')" [attr.aria-expanded]="secOpen('review')" class="w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-slate-50 transition-colors" [class.rounded-2xl]="!secOpen('review')" [class.rounded-t-2xl]="secOpen('review')">
+              <span class="flex items-center gap-2.5 font-semibold text-slate-800"><span class="num shrink-0">1</span><span>Doctor's Review</span></span>
+              <svg class="w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200" [class.rotate-180]="secOpen('review')" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            @if (secOpen('review')) {
+              <div class="px-5 pb-5 pt-4 border-t border-slate-100">
+<div class="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
               <div><p class="text-xs text-slate-400">Patient type</p><p class="font-semibold text-slate-800">{{ chart()!.patientType }}</p></div>
               <div><p class="text-xs text-slate-400">Feeding mode</p><p class="font-semibold text-slate-800">{{ chart()!.modeLabel }}</p></div>
               <div><p class="text-xs text-slate-400">{{ chart()!.mode === 'Oral' ? 'Diet type' : chart()!.mode === 'Npo' ? 'NPO reason' : 'Feeding type' }}</p><p class="font-semibold text-slate-800">{{ chart()!.dietName ?? chart()!.subType }}</p></div>
@@ -141,60 +148,33 @@ function addDaysLabel(isoDate: string, offset: number): string {
               <div><p class="text-xs text-slate-400">Clinical notes</p><p class="font-semibold text-slate-800">{{ chart()!.clinicalNotes || '—' }}</p></div>
               @if (chart()!.remarks) { <div class="sm:col-span-3"><p class="text-xs text-slate-400">Doctor's remarks</p><p class="text-slate-700">{{ chart()!.remarks }}</p></div> }
             </div>
-          </section>
-
-          <!-- 1b lab records -->
-          <section class="card p-5">
-            <h2 class="font-semibold text-slate-800 mb-3">Lab Records</h2>
-            @if (sortedLabTests().length === 0) {
-              <p class="text-sm text-slate-400">No lab tests requested</p>
-            } @else {
-              <div class="border border-slate-200 rounded-xl overflow-x-auto overflow-y-hidden">
-                <table class="w-full text-sm">
-                  <thead><tr class="bg-slate-50 border-b border-slate-200">
-                    <th class="th">Order</th><th class="th">Test name</th><th class="th">Instruction</th><th class="th">Priority</th><th class="th">Status</th><th class="th">Report</th>
-                  </tr></thead>
-                  <tbody class="divide-y divide-slate-100">
-                    @for (t of sortedLabTests(); track t.id) {
-                      <tr class="hover:bg-slate-50 transition-colors">
-                        <td class="px-4 py-3 font-mono text-slate-600 whitespace-nowrap">{{ t.sortOrder }}</td>
-                        <td class="px-4 py-3 font-semibold text-slate-800">{{ t.testName }}@if (t.isMandatory) {<span class="text-red-600">*</span>}</td>
-                        <td class="px-4 py-3 text-slate-600">{{ t.instruction || '—' }}</td>
-                        <td class="px-4 py-3 whitespace-nowrap"><span class="chip" [class]="priorityChip(t.priority)">{{ t.priority }}</span></td>
-                        <td class="px-4 py-3 whitespace-nowrap"><span class="chip" [class]="t.status === 'Reported' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'">{{ t.status }}</span></td>
-                        <td class="px-4 py-3">
-                          @if (t.status === 'Reported' && t.reportFiles.length) {
-                            <div class="flex flex-col gap-1">
-                              @for (f of t.reportFiles; track f.id) {
-                                <a href="#" (click)="$event.preventDefault(); downloadLabReport(f)" class="text-xs font-medium text-emerald-700 hover:text-emerald-900 underline decoration-dotted underline-offset-2">{{ f.fileName }}</a>
-                              }
-                            </div>
-                          } @else { <span class="text-slate-400">—</span> }
-                        </td>
-                      </tr>
-                    }
-                  </tbody>
-                </table>
+          
               </div>
             }
           </section>
 
-          <fieldset [disabled]="locked()" class="flex flex-col gap-5 min-w-0 border-0 p-0 m-0">
-
-          <!-- 2 anthropometric -->
-          <section class="card p-5">
-            <h2 class="font-semibold text-slate-800 mb-3">Anthropometric Assessment</h2>
+          <section class="card">
+            <button type="button" (click)="toggleSec('assess')" [attr.aria-expanded]="secOpen('assess')" class="w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-slate-50 transition-colors" [class.rounded-2xl]="!secOpen('assess')" [class.rounded-t-2xl]="secOpen('assess')">
+              <span class="flex items-center gap-2.5 font-semibold text-slate-800"><span class="num shrink-0">2</span><span>Dietary Assessment</span></span>
+              <svg class="w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200" [class.rotate-180]="secOpen('assess')" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            @if (secOpen('assess')) {
+              <div class="px-5 pb-5 pt-4 border-t border-slate-100">
+<fieldset [disabled]="locked()" class="flex flex-col gap-0 divide-y divide-slate-100 min-w-0 border-0 p-0 m-0">
+<!-- 2 anthropometric -->
+          <div class="flex flex-col gap-3 pt-5 first:pt-0">
+            <h3 class="text-sm font-bold text-slate-700">Anthropometric</h3>
             <div class="grid grid-cols-4 gap-4">
               <label class="flex flex-col gap-1.5"><span class="text-xs font-semibold text-slate-500">Height (cm) *</span><input class="input" type="number" min="30" max="260" name="h" [(ngModel)]="f.height" /></label>
               <label class="flex flex-col gap-1.5"><span class="text-xs font-semibold text-slate-500">Weight (kg) *</span><input class="input" type="number" min="2" max="400" name="w" [(ngModel)]="f.weight" /></label>
               <div class="flex flex-col gap-1.5"><span class="text-xs font-semibold text-slate-500">BMI</span><div class="input bg-slate-50 text-slate-700">{{ bmiText() }}</div></div>
               <div class="flex flex-col gap-1.5"><span class="text-xs font-semibold text-slate-500">IBW</span><div class="input bg-slate-50 text-slate-700">{{ ibwText() }}</div></div>
             </div>
-          </section>
+          </div>
 
           <!-- 3 clinical -->
-          <section class="card p-5 flex flex-col gap-4">
-            <h2 class="font-semibold text-slate-800">Clinical Assessment</h2>
+          <div class="flex flex-col gap-4 pt-5 first:pt-0">
+            <h3 class="text-sm font-bold text-slate-700">Clinical</h3>
             <label class="flex flex-col gap-1.5"><span class="text-xs font-semibold text-slate-500">Primary diagnosis *</span><input class="input" name="dx" [(ngModel)]="f.diagnosis" /></label>
             <div><p class="text-xs font-semibold text-slate-500 mb-2">Medical history</p>
               <div class="flex flex-wrap gap-2">@for (x of historyOpts; track x) {
@@ -211,11 +191,11 @@ function addDaysLabel(isoDate: string, offset: number): string {
                 <select class="input" name="fn" [(ngModel)]="f.functional"><option value="">Select…</option>@for (x of functionalOpts; track x) { <option [value]="x">{{ x }}</option> }</select></label>
               <label class="flex flex-col gap-1.5"><span class="text-xs font-semibold text-slate-500">Functional notes</span><input class="input" name="fnn" [(ngModel)]="f.functionalNotes" /></label>
             </div>
-          </section>
+          </div>
 
           <!-- 4 dietary -->
-          <section class="card p-5 flex flex-col gap-4">
-            <h2 class="font-semibold text-slate-800">Dietary Assessment</h2>
+          <div class="flex flex-col gap-4 pt-5 first:pt-0">
+            <h3 class="text-sm font-bold text-slate-700">Dietary</h3>
             <div><p class="text-xs font-semibold text-slate-500 mb-2">Food preference *</p>
               <div class="flex flex-wrap gap-2">@for (x of foodPrefs; track x) {
                 <button type="button" (click)="f.foodPref = x" class="text-sm border rounded-xl px-4 py-1.5 transition-colors" [class]="f.foodPref === x ? 'border-emerald-500 bg-emerald-50 text-emerald-800 font-semibold' : 'border-slate-200 text-slate-600 hover:bg-slate-50'">{{ x }}</button> }</div></div>
@@ -237,16 +217,63 @@ function addDaysLabel(isoDate: string, offset: number): string {
                   <select class="input" name="fl" [(ngModel)]="f.fluidLimit"><option value="">Select…</option>@for (x of fluidLimits; track x) { <option [value]="x">{{ x }}</option> }</select></label>
               }
             </div>
-          </section>
+          </div>
 
           </fieldset>
+              </div>
+            }
+          </section>
+
+          <section class="card">
+            <button type="button" (click)="toggleSec('lab')" [attr.aria-expanded]="secOpen('lab')" class="w-full px-5 py-4 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-slate-50 transition-colors" [class.rounded-2xl]="!secOpen('lab')" [class.rounded-t-2xl]="secOpen('lab')">
+              <span class="flex items-center gap-2.5 font-semibold text-slate-800"><span class="num shrink-0">3</span><span>Lab Records</span>@if (newLabCount() > 0) { <span class="chip bg-red-50 text-red-600 border-red-200 text-[11px]">New ({{ newLabCount() }})</span> }</span>
+              <svg class="w-4 h-4 text-slate-400 shrink-0 transition-transform duration-200" [class.rotate-180]="secOpen('lab')" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" /></svg>
+            </button>
+            @if (secOpen('lab')) {
+              <div class="px-5 pb-5 pt-4 border-t border-slate-100">
+@if (sortedLabTests().length === 0) {
+              <p class="text-sm text-slate-400">No lab tests requested</p>
+            } @else {
+              <div class="border border-slate-200 rounded-xl overflow-x-auto overflow-y-hidden">
+                <table class="w-full text-sm">
+                  <thead><tr class="bg-slate-50 border-b border-slate-200">
+                    <th class="th">Ordered at</th><th class="th">Order No</th><th class="th">Test name</th><th class="th">Instruction</th><th class="th">Priority</th><th class="th">Status</th><th class="th">Report</th>
+                  </tr></thead>
+                  <tbody class="divide-y divide-slate-100">
+                    @for (t of sortedLabTests(); track t.id) {
+                      <tr class="hover:bg-slate-50 transition-colors">
+                        <td class="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">{{ stamp(t.requestedAtUtc) }}</td>
+                        <td class="px-4 py-3 font-mono text-xs text-slate-600 whitespace-nowrap">{{ t.orderCode }}</td>
+                        <td class="px-4 py-3 font-semibold text-slate-800">{{ t.testName }}@if (t.isMandatory) {<span class="text-red-600">*</span>}</td>
+                        <td class="px-4 py-3 text-slate-600">{{ t.instruction || '—' }}</td>
+                        <td class="px-4 py-3 whitespace-nowrap"><span class="chip" [class]="priorityChip(t.priority)">{{ t.priority }}</span></td>
+                        <td class="px-4 py-3 whitespace-nowrap"><span class="chip" [class]="t.status === 'Reported' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'">{{ t.status }}</span></td>
+                        <td class="px-4 py-3">
+                          @if (t.status === 'Reported' && t.reportFiles.length) {
+                            <div class="flex flex-col gap-1">
+                              @for (f of t.reportFiles; track f.id) {
+                                <a href="#" (click)="$event.preventDefault(); downloadLabReport(f)" class="text-xs font-medium text-emerald-700 hover:text-emerald-900 underline decoration-dotted underline-offset-2">{{ f.fileName }}</a>
+                              }
+                            </div>
+                          } @else { <span class="text-slate-400">—</span> }
+                        </td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+            }
+          
+              </div>
+            }
+          </section>
 
           <!-- 5 menu plan -->
           @if (chart()!.mode !== 'Npo') {
             <section class="card p-5 flex flex-col gap-4">
               <div class="flex items-center justify-between gap-3 flex-wrap">
                 <div class="flex items-center gap-2">
-                  <h2 class="font-semibold text-slate-800">Menu Plan</h2>
+                  <span class="num shrink-0">4</span><h2 class="font-semibold text-slate-800">Menu Plan</h2>
                   <span class="text-xs bg-emerald-100 text-emerald-700 font-bold px-2 py-0.5 rounded-full">Day {{ selectedDay() }} · {{ dayKcal() }} kcal</span>
                 </div>
                 <div class="flex items-center gap-3 flex-wrap">
@@ -254,13 +281,10 @@ function addDaysLabel(isoDate: string, offset: number): string {
                     <span class="text-xs font-semibold text-slate-500">Planning mode</span>
                     <select class="input py-1.5 text-sm" name="planningMode" [ngModel]="planningMode()" [disabled]="o.frozen || o.chartPrescribed || busy()" (ngModelChange)="changePlanningMode($event)"
                       [title]="o.chartPrescribed ? 'Planning mode is locked after the first save' : dayByDayOnly() ? 'ICU and Post Surgery patients are planned day by day' : ''">
-                      <option value="FullDuration" [disabled]="dayByDayOnly()">Full duration</option>
+                      <option value="FullDuration" [disabled]="dayByDayOnly()">Full course</option>
                       <option value="DayByDay">Day by day</option>
                     </select>
                   </div>
-                  @if (planningMode() === 'FullDuration' && !o.chartPrescribed && !locked() && chart()!.days > 1) {
-                    <button type="button" class="btn-outline py-1.5 px-3 text-xs" [disabled]="busy()" (click)="copyDay1ToAll()">Copy Day 1 to all days</button>
-                  }
                   <span class="text-xs text-slate-400">Total plan: {{ totalKcal() }} kcal</span>
                 </div>
               </div>
@@ -272,18 +296,22 @@ function addDaysLabel(isoDate: string, offset: number): string {
                     <span>Day {{ dt.day }}</span>
                     <span class="text-xs font-normal" [class]="selectedDay() === dt.day ? 'text-emerald-600' : 'text-slate-400'">· {{ dt.dateLabel }}</span>
                     @if (dt.isCurrent) { <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700">Today</span> }
-                    @if (planningMode() === 'FullDuration' && !dt.hasItems) { <span class="w-1.5 h-1.5 rounded-full bg-amber-500" title="Empty day"></span> }
-                    @if (planningMode() === 'DayByDay' && !dt.hasItems) { <span class="chip bg-slate-100 text-slate-500 border-slate-200 text-[10px] py-0 px-1.5">Not planned</span> }
+                    @if (dt.locked) { <span title="Locked" aria-label="Locked">🔒</span> }
                   </button>
                 }
               </div>
+              @if (planningMode() === 'FullDuration' && chart()!.days > 1) {
+                <p class="text-xs text-slate-500 -mt-1">Full course: you can prescribe every day, but only today's day is sent to the nurse and kitchen. Other days are saved as drafts and sent on their own day.</p>
+              } @else if (planningMode() === 'DayByDay') {
+                <p class="text-xs text-slate-500 -mt-1">Day by day: only today's day can be prescribed. Other days stay locked.</p>
+              }
               <fieldset [disabled]="menuLocked()" class="flex flex-col gap-4 min-w-0 border-0 p-0 m-0">
               @for (b of currentBlocks(); track b.slot) {
                 @let lockedSlot = slotDisabled(selectedDay(), b.slot);
                 <div class="border border-slate-200 rounded-xl overflow-hidden">
                   <div class="px-4 py-2.5 bg-slate-50 flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2">
-                      <span class="font-semibold text-sm text-slate-800">{{ b.slot }} <span class="text-xs font-normal text-slate-400">· {{ b.time }}</span></span>
+                      <span class="font-semibold text-sm text-slate-800">{{ b.slot }} <span class="text-xs font-normal text-slate-400">· serves {{ b.time }}</span></span>
                       @if (slotLockHint(selectedDay(), b.slot); as lh) {
                         <span class="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-full px-2 py-0.5 flex items-center gap-1">🔒 {{ lh }}</span>
                       } @else if (slotEditHint(selectedDay(), b.slot); as eh) {
@@ -296,7 +324,7 @@ function addDaysLabel(isoDate: string, offset: number): string {
                   </div>
                   <fieldset [disabled]="lockedSlot" class="p-3 flex flex-col gap-2 min-w-0 border-0 m-0">
                     @for (r of b.items; track r; let i = $index) {
-                      <div class="grid gap-2 items-start" style="grid-template-columns: .9fr 2fr .8fr .8fr .8fr 1.6fr auto">
+                      <div class="grid gap-2 items-start" style="grid-template-columns: .9fr 2fr .9fr 1.8fr auto">
                         <select class="input py-1.5 font-mono" [ngModel]="r.foodItemId" (ngModelChange)="onPick(r, $event)" name="k{{ selectedDay() }}{{ b.slot }}{{ i }}" aria-label="Food ID">
                           <option [ngValue]="null">Food ID</option>
                           @if (r.foodItemId !== null && !hasFood(r.foodItemId)) { <option [ngValue]="r.foodItemId">{{ r.code || '—' }}</option> }
@@ -307,8 +335,6 @@ function addDaysLabel(isoDate: string, offset: number): string {
                           @if (r.foodItemId !== null && !hasFood(r.foodItemId)) { <option [ngValue]="r.foodItemId">{{ r.name }}</option> }
                           @for (x of foods(); track x.id) { <option [ngValue]="x.id">{{ x.name }}</option> }
                         </select>
-                        <input class="input py-1.5" type="number" min="0" [(ngModel)]="r.qty" name="q{{ selectedDay() }}{{ b.slot }}{{ i }}" placeholder="1" aria-label="Quantity" />
-                        <div class="input py-1.5 bg-slate-50 text-slate-600 select-none">{{ r.unit || 'serving' }}</div>
                         <div class="relative">
                           <input class="input py-1.5 pr-9" type="number" min="0" [(ngModel)]="r.cal" name="c{{ selectedDay() }}{{ b.slot }}{{ i }}" placeholder="0" aria-label="Calories" />
                           <span class="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">kcal</span>
@@ -328,9 +354,13 @@ function addDaysLabel(isoDate: string, offset: number): string {
                 </div>
               }
               </fieldset>
-              @if (o.frozen && !revising() && planningMode() === 'DayByDay' && dayUnplanned(selectedDay()) && canEditDay(selectedDay())) {
+              @if (o.frozen && !revising() && canEditDay(selectedDay())) {
                 <div class="flex justify-end pt-1">
-                  <button type="button" class="btn-primary" [disabled]="busy()" (click)="saveDay(selectedDay())">Save day</button>
+                  @if (selectedDay() === curDay()) {
+                    <button type="button" class="btn-primary" [disabled]="busy()" (click)="saveDay(selectedDay(), true)">Send Day {{ selectedDay() }} to nurse &amp; kitchen</button>
+                  } @else {
+                    <button type="button" class="btn-outline" [disabled]="busy()" (click)="saveDay(selectedDay(), false)">Save Day {{ selectedDay() }} as draft</button>
+                  }
                 </div>
               }
             </section>
@@ -339,7 +369,7 @@ function addDaysLabel(isoDate: string, offset: number): string {
           <!-- 6 notes + sign -->
           <fieldset [disabled]="locked()" class="flex flex-col gap-5 min-w-0 border-0 p-0 m-0">
           <section class="card p-5 flex flex-col gap-4">
-            <h2 class="font-semibold text-slate-800">Notes &amp; sign-off</h2>
+            <div class="flex items-center gap-2.5"><span class="num shrink-0">5</span><h2 class="font-semibold text-slate-800">Notes &amp; sign-off</h2></div>
             <label class="flex flex-col gap-1.5"><span class="text-xs font-semibold text-slate-500">Dietitian notes &amp; recommendations</span><textarea class="input resize-none" rows="3" name="nt" [(ngModel)]="f.notes"></textarea></label>
             <div class="grid grid-cols-2 gap-4">
               <label class="flex flex-col gap-1.5"><span class="text-xs font-semibold text-slate-500">Signed by *</span><input class="input" name="sg" [(ngModel)]="f.sigName" /></label>
@@ -427,6 +457,7 @@ export class DietPlanningComponent {
   tabDefs = [{ key: 'planning' as const, label: 'Diet Planning' }, { key: 'status' as const, label: 'Status Track' }];
   listTabs = [{ key: 'patients' as const, label: 'Patient List' }, { key: 'status' as const, label: 'Status Track' }];
   blankRow = blankRow;
+  stamp = dateTimeOf;
   listView = computed<'patients' | 'status'>(() => this.list() === 'status' ? 'status' : 'patients');
 
   // picker
@@ -454,6 +485,8 @@ export class DietPlanningComponent {
   planningMode = signal<PlanningMode>('FullDuration');
   private blocksVersion = signal(0);
   private filledFor: number | null = null;
+  /** the assessment as last saved (what "changed today" is measured against) */
+  private base: Assessment = blankAssessment();
 
   dayTabs = computed(() => {
     this.blocksVersion();
@@ -463,13 +496,29 @@ export class DietPlanningComponent {
     return Array.from({ length: Math.max(1, c.days) }, (_, idx) => {
       const day = idx + 1;
       const hasItems = (this.dayBlocks[day] ?? []).some(b => b.items.some(r => r.name.trim()));
-      return { day, dateLabel: addDaysLabel(c.startDate, idx), isCurrent: cur === day, hasItems };
+      return { day, dateLabel: addDaysLabel(c.startDate, idx), isCurrent: cur === day, hasItems, locked: this.dayLocked(day) };
     });
   });
 
   currentBlocks(): Block[] {
     const d = this.selectedDay();
     return this.dayBlocks[d] ?? (this.dayBlocks[d] = freshBlocks());
+  }
+
+  // numbered accordions (closed by default)
+  private openSecs = signal<Set<string>>(new Set());
+  secOpen = (k: string) => this.openSecs().has(k);
+  toggleSec(k: string) {
+    const next = new Set(this.openSecs());
+    if (next.has(k)) next.delete(k); else next.add(k);
+    this.openSecs.set(next);
+    if (k === 'lab' && next.has(k)) this.markLabsSeen();
+  }
+  newLabCount = computed(() => this.labTests().filter(t => t.isNew).length);
+  /** opening the Lab Records dropdown clears the red "New" badge */
+  private markLabsSeen() {
+    const pid = this.sel()?.id; if (!pid || this.newLabCount() === 0) return;
+    this.api.markLabSeen(pid).subscribe({ next: () => this.labTests.update(l => l.map(t => ({ ...t, isNew: false }))), error: () => {} });
   }
 
   tried = signal(false); busy = signal(false); error = signal(''); notice = signal('');
@@ -509,36 +558,50 @@ export class DietPlanningComponent {
     const m = this.mealForSlot(day, slot);
     return !!m && ['Dispatched', 'Delivered', 'Received'].includes(m.stage);
   };
-  /** more than 10 minutes since the meal was sent to the kitchen */
-  isWindowOver = (day: number, slot: string) => {
+  /** serving start of a meal (UTC ms): the dietitian can edit the meal until then */
+  private slotStartMs = (day: number, slot: string) => {
     const m = this.mealForSlot(day, slot);
-    return !!m?.lockedAtUtc && this.nowTick() > new Date(m.lockedAtUtc).getTime();
+    if (m?.lockedAtUtc) return new Date(m.lockedAtUtc).getTime();
+    const sd = this.chart()?.startDate; const t = SLOT_START[slot];
+    if (!sd || !t) return Infinity;
+    const [y, mo, d] = sd.split('-').map(Number);
+    return Date.UTC(y, mo - 1, d + day - 1, t[0], t[1]) - 5.5 * 3600 * 1000;   // IST → UTC
   };
+  /** the serving time of this meal has started */
+  isWindowOver = (day: number, slot: string) => !!this.sel()?.order?.frozen && this.nowTick() >= this.slotStartMs(day, slot);
   isSlotLocked = (day: number, slot: string) => this.isSlotDispatched(day, slot) || this.isWindowOver(day, slot);
   slotLockHint = (day: number, slot: string) =>
     this.sel()?.order?.frozen && this.isPastDay(day) ? 'Past day'
       : this.isSlotDispatched(day, slot) ? 'Locked – already dispatched'
-      : this.isWindowOver(day, slot) ? 'Locked – 10 min edit window is over'
+      : this.isWindowOver(day, slot) ? 'Locked – serving time has started'
       : '';
   slotEditHint = (day: number, slot: string) => {
-    const m = this.mealForSlot(day, slot);
-    if (!m?.lockedAtUtc || this.isSlotLocked(day, slot)) return '';
-    const left = Math.max(1, Math.ceil((new Date(m.lockedAtUtc).getTime() - this.nowTick()) / 60000));
-    return `Editable for ${left} min`;
+    if (!this.sel()?.order?.frozen || !this.mealForSlot(day, slot) || this.isSlotLocked(day, slot)) return '';
+    const t = new Date(this.slotStartMs(day, slot)).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+    return `Editable until ${t}`;
+  };
+  /** today's day number (day 1 until the order starts) */
+  curDay = computed(() => this.sel()?.order?.currentDay ?? 1);
+  /** day-by-day: only today's day is open; full course: only past days are locked (after freeze) */
+  dayLocked = (day: number) => {
+    const o = this.sel()?.order; if (!o) return true;
+    if (o.mode === 'Npo') return true;
+    if (this.planningMode() === 'DayByDay') return day !== this.curDay();
+    return !!o.frozen && this.isPastDay(day);
   };
   slotDisabled = (day: number, slot: string) => {
     const o = this.sel()?.order;
     if (!o || o.mode === 'Npo') return true;
-    if (o.frozen && this.isPastDay(day)) return true;
+    if (this.dayLocked(day)) return true;
     if (this.isSlotLocked(day, slot)) return true;
     return this.menuLocked();
   };
 
+  /** a day of a frozen chart that can still be saved on its own: day by day → today only; full course → today (sent) or a later day (draft) */
   canEditDay = (day: number) => {
     const o = this.sel()?.order;
-    if (!o || !o.frozen || this.planningMode() !== 'DayByDay' || o.mode === 'Npo') return false;
-    if (o.currentDay == null || day < o.currentDay) return false;
-    return SLOT_DEFS.some(d => !this.isSlotLocked(day, d.slot));
+    if (!o || !o.frozen || o.mode === 'Npo' || o.currentDay == null || !this.dayUnplanned(day)) return false;
+    return this.planningMode() === 'DayByDay' ? day === o.currentDay : day >= o.currentDay;
   };
 
   /** Menu: editable for first-time prescribing, in Revise mode, or for a day-by-day day that has not been prescribed yet (menu only). */
@@ -548,7 +611,7 @@ export class DietPlanningComponent {
     if (this.revising()) return false;
     if (!o.chartPrescribed) return false;
     if (o.mode === 'Oral' && o.confirmation === 'Declined' && !o.frozen) return false;
-    if (o.frozen && this.planningMode() === 'DayByDay' && this.dayUnplanned(this.selectedDay()) && this.canEditDay(this.selectedDay())) return false;
+    if (o.frozen && this.canEditDay(this.selectedDay())) return false;
     return true;
   });
 
@@ -594,7 +657,7 @@ export class DietPlanningComponent {
       const key = this.orderKey();
       const o = untracked(() => this.sel()?.order);
       const pid = untracked(() => this.sel()?.id);
-      if (!key || !o || !pid) { this.chart.set(null); this.foods.set([]); this.labTests.set([]); return; }
+      if (!key || !o || !pid) { this.openSecs.set(new Set()); this.chart.set(null); this.foods.set([]); this.labTests.set([]); return; }
       untracked(() => {
         this.api.chart(o.orderId).subscribe(c => {
           this.chart.set(c);
@@ -665,13 +728,15 @@ export class DietPlanningComponent {
 
   private fill(c: Chart) {
     this.f = parseAssessment(c.assessmentJson);
+    this.base = parseAssessment(c.assessmentJson);
+    const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
     if (!c.chartPrescribed) {
       this.f.sigName = this.f.sigName || (this.auth.user()?.fullName ?? '');
-      this.f.chartDate = this.f.chartDate || new Date().toISOString().slice(0, 10);
+      this.f.chartDate = this.f.chartDate || todayIst;
       if (c.mode === 'Npo') this.f.npoRemarks = this.f.npoRemarks || (c.subType ?? '');
     } else {
       this.f.sigName = this.f.sigName || (this.auth.user()?.fullName ?? '');
-      this.f.chartDate = this.f.chartDate || new Date().toISOString().slice(0, 10);
+      this.f.chartDate = this.f.chartDate || todayIst;
     }
     this.planningMode.set(c.planningMode || 'FullDuration');
     const maxDay = Math.max(1, c.days);
@@ -717,32 +782,6 @@ export class DietPlanningComponent {
     }
   }
 
-  async copyDay1ToAll() {
-    const c = this.chart();
-    if (!c || this.locked()) return;
-    this.error.set(''); this.notice.set('');
-    if (!this.dayHasItems(1)) {
-      this.error.set('Add at least one menu item in Day 1 before copying.');
-      return;
-    }
-    const maxDay = Math.max(1, c.days);
-    const hasOtherItems = Array.from({ length: maxDay - 1 }, (_, i) => i + 2).some(d => this.dayHasItems(d));
-    if (hasOtherItems) {
-      const ok = await this.confirm.ask({
-        title: 'Overwrite other days?',
-        message: 'Other days already have items planned. Copy Day 1 to all days and replace them?',
-        confirmText: 'Copy to all days'
-      });
-      if (!ok) return;
-    }
-    const src = this.dayBlocks[1] ?? freshBlocks();
-    for (let d = 2; d <= maxDay; d++) {
-      this.dayBlocks[d] = src.map(b => ({ slot: b.slot, time: b.time, items: b.items.map(r => ({ ...r })) }));
-    }
-    this.blocksVersion.update(v => v + 1);
-    this.notice.set('Day 1 menu copied to all days.');
-  }
-
   // ───────── validation / payload ─────────
   errors(): string[] {
     const c = this.chart(); const e: string[] = []; if (!c) return e;
@@ -755,15 +794,8 @@ export class DietPlanningComponent {
     if (c.mode === 'Npo') { if (!this.f.npoRemarks.trim()) e.push('NPO remarks are required.'); }
     else {
       const maxDay = Math.max(1, c.days);
-      if (this.planningMode() === 'FullDuration') {
-        const emptyDays = Array.from({ length: maxDay }, (_, i) => i + 1).filter(d => !this.dayHasItems(d));
-        if (emptyDays.length > 0) e.push(`Full duration requires at least one meal item on every day. Empty days: ${emptyDays.map(d => 'Day ' + d).join(', ')}.`);
-      } else {
-        const reqDay = this.sel()?.order?.currentDay ?? 1;
-        if (!this.dayHasItems(reqDay)) e.push(`Add at least one menu item for Day ${reqDay}.`);
-      }
-      const allUsed = Object.values(this.dayBlocks).flatMap(bs => bs.flatMap(b => b.items.filter(r => r.name.trim())));
-      if (allUsed.some(r => !(Number(r.qty) > 0))) e.push('Every menu item needs a quantity greater than 0.');
+      const reqDay = Math.min(this.curDay(), maxDay);
+      if (!this.dayHasItems(reqDay)) e.push(`Add at least one menu item for today's day (Day ${reqDay}).`);
     }
     if (!this.f.sigName.trim()) e.push('Signed by is required.');
     return e;
@@ -779,7 +811,7 @@ export class DietPlanningComponent {
           if (!r.name.trim()) continue;
           out.push({
             dayNumber: d, slot: slotKey(b.slot), foodItemId: r.foodItemId, foodName: r.name.trim(),
-            quantity: Number(r.qty) || 0, unit: r.unit,
+            quantity: 1, unit: 'serving',
             calories: Math.round(Number(r.cal) || 0), instruction: r.instruction.trim()
           });
         }
@@ -788,24 +820,31 @@ export class DietPlanningComponent {
     return out;
   }
 
+  /** Diet-summary preview: only what the dietitian entered / changed today, plus today's day menu. */
   private snapshot(): PreviewData {
     const c = this.chart()!;
-    const maxDay = Math.max(1, c.days);
-    const rows: PreviewRow[] = [];
-    for (let d = 1; d <= maxDay; d++) {
-      for (const b of this.dayBlocks[d] ?? []) {
-        b.items.filter(r => r.name.trim()).forEach((r, i) => {
-          rows.push({
-            day: d, meal: i === 0 ? b.slot : '', code: this.codeOf(r), name: r.name.trim(), cost: this.costOf(r) || '—',
-            qty: r.qty, unit: r.unit, cal: Number(r.cal) || 0, instruction: r.instruction
-          });
-        });
-      }
+    const day = Math.min(this.curDay(), Math.max(1, c.days));
+    const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
+    const enteredToday = this.base.chartDate === todayIst;
+    const ref = enteredToday ? blankAssessment() : this.base;
+    const a: Assessment = { ...this.f };
+    const skip = new Set(['bmiText', 'ibwText', 'sigName', 'chartDate']);
+    const blank = blankAssessment();
+    for (const k of Object.keys(a) as (keyof Assessment)[]) {
+      if (skip.has(k)) continue;
+      if (JSON.stringify(a[k]) === JSON.stringify(ref[k])) (a as unknown as Record<string, unknown>)[k] = blank[k] === 'Normal' || blank[k] === 'No' ? '' : blank[k];
     }
-    return {
-      npo: c.mode === 'Npo', modeLabel: c.modeLabel, subType: c.dietName ?? c.subType ?? '', costCategory: this.divLabel(),
-      a: { ...this.f, bmiText: this.bmiText(), ibwText: this.ibwText() }, rows
-    };
+    if (!a.height && !a.weight) { a.bmiText = '—'; a.ibwText = '—'; } else { a.bmiText = this.bmiText(); a.ibwText = this.ibwText(); }
+    const rows: PreviewRow[] = [];
+    for (const b of this.dayBlocks[day] ?? []) {
+      b.items.filter(r => r.name.trim()).forEach((r, i) => {
+        rows.push({
+          day, meal: i === 0 ? b.slot : '', code: this.codeOf(r), name: r.name.trim(), cost: this.costOf(r) || '—',
+          qty: '', unit: '', cal: Number(r.cal) || 0, instruction: r.instruction
+        });
+      });
+    }
+    return { npo: c.mode === 'Npo', modeLabel: c.modeLabel, subType: c.dietName ?? c.subType ?? '', costCategory: this.divLabel(), a, rows, changedOnly: true, hideQty: true };
   }
 
   openPreview() { this.preview.set(this.snapshot()); }
@@ -814,7 +853,7 @@ export class DietPlanningComponent {
     this.tried.set(true); this.error.set(''); this.notice.set('');
     const mode = this.sel()!.order!.mode;
     const draft = !sendToNurse && (mode === 'Oral' || mode === 'Npo');     // a draft needs no validation and goes to nobody
-    if (!draft && this.errors().length) return;
+    if (!draft && this.errors().length) { this.openSecs.update(x => new Set(x).add('assess')); return; }
     const ok = await this.confirm.ask(sendToNurse
       ? { title: 'Send chart to the nurse?', message: mode === 'Npo' ? 'The NPO instruction will be sent to the nurse for acknowledgement.' : 'The nurse will confirm this diet chart with the patient.', confirmText: 'Send' }
       : draft ? { title: 'Save draft?', message: 'The draft stays with you. It is not sent to the nurse.', confirmText: 'Save draft' }
@@ -834,30 +873,27 @@ export class DietPlanningComponent {
     });
   }
 
-  async saveDay(day: number) {
+  async saveDay(day: number, send = true) {
     this.error.set(''); this.notice.set('');
     const used = (this.dayBlocks[day] ?? []).flatMap(b => b.items.filter(r => r.name.trim()));
     if (used.length === 0) { this.error.set(`Add at least one menu item for Day ${day}.`); return; }
-    if (used.some(r => !(Number(r.qty) > 0))) { this.error.set('Every menu item needs a quantity greater than 0.'); return; }
-    const ok = await this.confirm.ask({
-      title: `Save Day ${day} diet plan?`,
-      message: 'Nurse(s) and Kitchen will be notified immediately.',
-      confirmText: 'Save day'
-    });
+    const ok = await this.confirm.ask(send
+      ? { title: `Send Day ${day} diet plan?`, message: 'The nurse and the kitchen will be notified for this day.', confirmText: 'Send day' }
+      : { title: `Save Day ${day} as draft?`, message: 'It is saved as a draft and is not sent to the nurse or kitchen. Send it on that day.', confirmText: 'Save draft' });
     if (!ok) return;
     const o = this.sel()!.order!;
     const dayItems: PlanItemInput[] = (this.dayBlocks[day] ?? []).flatMap(b =>
       b.items.filter(r => r.name.trim()).map(r => ({
         dayNumber: day, slot: slotKey(b.slot), foodItemId: r.foodItemId, foodName: r.name.trim(),
-        quantity: Number(r.qty) || 0, unit: r.unit,
+        quantity: 1, unit: 'serving',
         calories: Math.round(Number(r.cal) || 0), instruction: r.instruction.trim()
       }))
     );
     this.busy.set(true);
-    this.api.saveDay(o.orderId, day, dayItems).subscribe({
+    this.api.saveDay(o.orderId, day, dayItems, send).subscribe({
       next: () => {
         this.busy.set(false);
-        this.notice.set(`Day ${day} diet plan saved. Nurse and Kitchen have been notified.`);
+        this.notice.set(send ? `Day ${day} diet plan sent. Nurse and Kitchen have been notified.` : `Day ${day} saved as draft.`);
         this.api.chart(o.orderId).subscribe(c => { this.chart.set(c); this.fill(c); });
         this.refresh();
       },
@@ -881,11 +917,11 @@ export class DietPlanningComponent {
     this.tried.set(true); this.error.set(''); this.notice.set('');
     const c = this.chart(); const o = this.sel()?.order;
     if (!c || !o) return;
-    if (this.errors().length) return;
+    if (this.errors().length) { this.openSecs.update(x => new Set(x).add('assess')); return; }
     const ok = await this.confirm.ask({
       title: 'Save revision?',
       message: o.frozen
-        ? 'The changes apply to every meal that is still editable (within 10 minutes of being sent to the kitchen, or not sent yet). The Nurse and Kitchen will be notified. The chart stays frozen.'
+        ? 'The changes apply to every meal that is still editable (its serving time has not started and it is not dispatched yet). Changed meals are marked Revised for the Kitchen, and the Nurse and Kitchen are notified. The chart stays frozen.'
         : 'The chart is updated. The status and the nurse confirmation stay as they are.',
       confirmText: 'Save revision'
     });
@@ -909,7 +945,7 @@ export class DietPlanningComponent {
     const o = this.sel()!.order!;
     const ok = await this.confirm.ask(o.mode === 'Npo'
       ? { title: 'Freeze and notify the nurse?', message: 'The NPO instruction will be sent to the nurse.', confirmText: 'Freeze' }
-      : { title: 'Freeze and send to kitchen?', message: 'You can still edit each meal for 10 minutes after it is sent to the kitchen.', confirmText: 'Freeze' });
+      : { title: 'Freeze and send to kitchen?', message: 'You can still edit each meal until its serving time starts (and before the kitchen dispatches it).', confirmText: 'Freeze' });
     if (!ok) return;
     this.busy.set(true);
     this.api.freeze(o.orderId).subscribe({

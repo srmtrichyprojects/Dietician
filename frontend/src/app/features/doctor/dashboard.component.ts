@@ -32,7 +32,7 @@ import { WardSelectComponent, matchesDeptWard } from './ward-select.component';
       </div>
       <div class="rounded-2xl p-6 flex flex-col gap-2 border bg-slate-50 border-slate-200">
         <span class="text-sm font-medium text-slate-600">Total Cases</span>
-        <span class="text-4xl font-bold text-slate-900">{{ patients().length }}</span>
+        <span class="text-4xl font-bold text-slate-900">{{ scoped().length }}</span>
         <span class="text-xs text-slate-600">Across all wards</span>
       </div>
     </div>
@@ -75,8 +75,9 @@ export class DashboardComponent {
   loaded = signal(false);
 
   scopeLabel = computed(() => this.ward() !== 'all' ? this.ward() : this.department() !== 'all' ? this.department() : null);
-  pending = computed(() => this.patients().filter(p => !p.prescribed && matchesDeptWard(p, this.department(), this.ward())));
-  wardCount = computed(() => new Set(this.pending().map(p => p.ward)).size);
+  scoped = computed(() => this.patients().filter(p => matchesDeptWard(p, this.department(), this.ward())));
+  pending = computed(() => this.scoped().filter(p => !p.prescribed));
+  wardCount = computed(() => new Set(this.scoped().map(p => p.ward)).size);
 
   constructor() {
     // loads once, then again on every poll (~15 s) so new / changed patients appear by themselves

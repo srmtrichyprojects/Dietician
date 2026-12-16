@@ -1,6 +1,7 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ApiService } from '../../core/api.service';
+import { errMsg } from '../../core/auth.interceptor';
 import { AdminPatientReport, LabTestPriority } from '../../core/models';
 import { download, fmtQty, makePdf } from '../../core/export';
 import { dateTimeOf, isoToDisp } from '../../core/util';
@@ -183,6 +184,9 @@ import { IconComponent } from '../../shared/icon.component';
           <h2 class="font-semibold text-slate-800">Lab Records</h2>
           <span class="text-xs text-slate-400">{{ r.labTests.length }} test{{ r.labTests.length === 1 ? '' : 's' }}</span>
         </div>
+        @if (downloadError()) {
+          <p class="mx-6 mt-4 text-sm text-red-600 bg-red-50 border border-red-200 rounded-xl px-4 py-3">{{ downloadError() }}</p>
+        }
         <div class="overflow-x-auto overflow-y-hidden">
           <table class="w-full">
             <thead><tr class="bg-slate-50 border-b border-slate-200">
@@ -249,6 +253,7 @@ export class AdminReportDetailComponent {
 
   report = signal<AdminPatientReport | null>(null);
   error = signal('');
+  downloadError = signal('');
 
   totalKcal = computed(() => (this.report()?.planItems ?? []).reduce((acc, i) => acc + i.calories, 0));
   planDays = computed(() => {
@@ -287,7 +292,11 @@ export class AdminReportDetailComponent {
   }
 
   downloadReport(fileId: number, fileName: string) {
-    this.api.downloadAdminLabReport(fileId).subscribe(blob => download(fileName, blob, blob.type || 'application/octet-stream'));
+    this.downloadError.set('');
+    this.api.downloadAdminLabReport(fileId).subscribe({
+      next: blob => download(fileName, blob, blob.type || 'application/octet-stream'),
+      error: e => this.downloadError.set(errMsg(e, 'Could not download report file.'))
+    });
   }
 
   exportPdf(r: AdminPatientReport) {

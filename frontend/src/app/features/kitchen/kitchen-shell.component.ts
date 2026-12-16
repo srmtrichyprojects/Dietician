@@ -12,6 +12,7 @@ export class KitchenShellComponent {
     { label: 'Meal production', path: '/kitchen/production', icon: 'plan' },
     { label: 'Queries', path: '/kitchen/queries', icon: 'chat', badge: 'queries' },
     { label: 'Dispatch report', path: '/kitchen/dispatch', icon: 'status' },
+    { label: 'Sensory', path: '/kitchen/sensory', icon: 'plan' },
     { label: 'History', path: '/kitchen/history', icon: 'history' },
     { label: 'Profile', path: '/kitchen/profile', icon: 'profile' }
   ];

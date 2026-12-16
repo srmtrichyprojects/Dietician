@@ -1,5 +1,7 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { Router } from '@angular/router';
+import { NavService } from '../../core/nav.service';
 import { ApiService } from '../../core/api.service';
 import { errMsg } from '../../core/auth.interceptor';
 import { LabTest, LabTestReportFile, HistoryRow, PatientRecord } from '../../core/models';
@@ -11,10 +13,14 @@ import { DoctorLabTableComponent } from './doctor-lab-table.component';
   selector: 'app-history',
   imports: [FormsModule, IconComponent, DoctorLabTableComponent],
   template: `
+  @if (!orderId()) {
   <div class="flex flex-col gap-6">
+    <div class="flex items-start justify-between gap-4 flex-wrap">
     <div>
       <h1 class="text-2xl font-bold text-slate-900">History</h1>
       <p class="text-sm text-slate-500 mt-0.5">Patients you have prescribed diets for</p>
+    </div>
+    <button type="button" class="btn-outline" [disabled]="downloading() || rows().length === 0" (click)="downloadTable()">{{ downloading() ? 'Preparing…' : 'Download table (Excel)' }}</button>
     </div>
 
     <div class="flex flex-wrap items-end gap-3">
@@ -42,6 +48,7 @@ import { DoctorLabTableComponent } from './doctor-lab-table.component';
         <table class="w-full text-sm">
           <thead><tr class="bg-slate-50 border-b border-slate-200">
             @for (c of cols; track c) { <th class="th">{{ c }}</th> }
+            <th class="th"></th>
           </tr></thead>
           <tbody class="divide-y divide-slate-100">
             @for (r of rows(); track r.orderId) {
@@ -54,29 +61,31 @@ import { DoctorLabTableComponent } from './doctor-lab-table.component';
                 <td class="px-4 py-3.5 text-slate-600 whitespace-nowrap">{{ r.bed }}</td>
                 <td class="px-4 py-3.5 text-slate-600">{{ r.condition }}</td>
                 <td class="px-4 py-3.5 text-slate-600 whitespace-nowrap">{{ r.dietType }}</td>
+                <td class="px-4 py-3.5 whitespace-nowrap"><button type="button" class="btn-outline py-1 px-3 text-xs" (click)="$event.stopPropagation(); downloadPdf(r.orderId, r.uhid)">Download</button></td>
               </tr>
             } @empty {
-              <tr><td colspan="8" class="py-12 text-center text-slate-400 text-sm">{{ loaded() ? 'No records found.' : 'Loading…' }}</td></tr>
+              <tr><td colspan="9" class="py-12 text-center text-slate-400 text-sm">{{ loaded() ? 'No records found.' : 'Loading…' }}</td></tr>
             }
           </tbody>
         </table>
       </div>
     </div>
   </div>
+  }
 
-  @if (rec(); as r) {
-    <div class="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div class="bg-white rounded-2xl shadow-2xl w-full max-w-3xl flex flex-col overflow-hidden fade-in" style="max-height:90vh">
+  @if (orderId() && rec(); as r) {
+    <div class="flex flex-col gap-4">
+      <button type="button" (click)="back()" class="flex items-center gap-1.5 text-sm text-emerald-700 hover:text-emerald-800 font-medium w-fit"><app-icon name="back" size="w-4 h-4" /> Back</button>
+      <div class="bg-white rounded-2xl border border-slate-200 shadow-sm w-full flex flex-col overflow-hidden fade-in">
         <div class="flex items-start justify-between px-6 py-4 border-b border-slate-100 flex-shrink-0">
           <div>
             <div class="text-xs font-bold text-slate-400 uppercase tracking-widest">Complete Patient Record</div>
             <div class="text-xl font-bold text-slate-900 mt-0.5">{{ r.name }}</div>
             <div class="text-xs text-slate-500 mt-0.5">{{ r.ipNo }} · {{ r.uhid }} · {{ disp(r.date) }}</div>
           </div>
-          <button type="button" (click)="rec.set(null)" class="text-slate-400 hover:text-slate-600" aria-label="Close"><app-icon name="x" /></button>
         </div>
 
-        <div class="px-6 py-5 flex flex-col gap-3 text-sm overflow-y-auto flex-1 min-h-0">
+        <div class="px-6 py-5 flex flex-col gap-3 text-sm">
           @for (sec of sections; track sec.key) {
             @let open = isOpen(sec.key);
             <section class="bg-white border border-slate-200 rounded-2xl flex-shrink-0">
@@ -190,8 +199,8 @@ import { DoctorLabTableComponent } from './doctor-lab-table.component';
         </div>
 
         <div class="px-6 py-4 border-t border-slate-100 flex justify-end gap-3 flex-shrink-0">
-          <button type="button" class="btn-outline" (click)="rec.set(null)">Close</button>
-          <button type="button" class="btn-primary" (click)="download(r)">Download</button>
+          <button type="button" class="btn-outline" (click)="back()">Back</button>
+          <button type="button" class="btn-primary" (click)="download(r)">Download (PDF)</button>
         </div>
       </div>
     </div>
@@ -201,6 +210,12 @@ import { DoctorLabTableComponent } from './doctor-lab-table.component';
 })
 export class HistoryComponent {
   private api = inject(ApiService);
+  private router = inject(Router);
+  private nav = inject(NavService);
+
+  /** route param of history/:orderId - when set, the patient's record opens as its own page */
+  orderId = input<string>();
+  downloading = signal(false);
 
   cols = ['Date', 'UHID/Name', 'IP No', 'Department', 'Ward', 'Bed No.', 'Condition', 'Diet Type'];
   disp = isoToDisp;
@@ -238,6 +253,13 @@ export class HistoryComponent {
   });
 
   constructor() {
+    effect(() => {
+      const id = this.orderId();
+      untracked(() => {
+        this.rec.set(null); this.openSections.set(new Set());
+        if (id) this.api.record(Number(id)).subscribe({ next: x => this.rec.set(x), error: e => this.error.set(errMsg(e)) });
+      });
+    });
     this.api.history().subscribe({ next: r => { this.all.set(r); this.loaded.set(true); }, error: e => { this.loaded.set(true); this.error.set(errMsg(e)); } });
     this.api.foods().subscribe({
       next: list => this.foodCodes.set(Object.fromEntries(list.map(f => [f.name.trim().toLowerCase(), f.code]))),
@@ -266,7 +288,9 @@ export class HistoryComponent {
     this.openSections.set(next);
   }
 
-  openRecord(r: HistoryRow) { this.openSections.set(new Set()); this.api.record(r.orderId).subscribe({ next: x => this.rec.set(x), error: e => this.error.set(errMsg(e)) }); }
+  private base() { return this.router.url.split('/history')[0]; }
+  openRecord(r: HistoryRow) { void this.router.navigateByUrl(`${this.base()}/history/${r.orderId}`); }
+  back() { this.nav.back(`${this.base()}/history`); }
 
   downloadLabReport(f: LabTestReportFile) {
     this.api.downloadLabReport(f.id).subscribe({
@@ -291,29 +315,26 @@ export class HistoryComponent {
   days(r: PatientRecord) { return [...new Set(r.consumption.map(c => c.day))]; }
   logOf(r: PatientRecord, d: number) { return r.consumption.filter(c => c.day === d); }
 
-  download(r: PatientRecord) {
-    const L = ['COMPLETE PATIENT RECORD', '='.repeat(40), `Name: ${r.name}`, `IP No: ${r.ipNo}`, `UHID: ${r.uhid}`, `Department: ${r.department}`,
-      `Ward: ${r.ward}`, `Bed No: ${r.bed}`, `Record date: ${isoToDisp(r.date)}`, `Condition: ${r.condition}`, '',
-      "DOCTOR'S REVIEW", '-'.repeat(40), `${r.prescription} · ${r.days} days`, '', "DIETITIAN'S DIET PLAN", '-'.repeat(40)];
-    if (r.plan.length) r.plan.forEach(p => L.push(`${r.days > 1 ? 'Day ' + p.dayNumber + ' · ' : ''}${p.slot}: ${p.food}`)); else L.push('No diet plan on record.');
-    L.push('', 'NURSE CONFIRMATION', '-'.repeat(40), r.confirmationText, '', 'CONSUMPTION LOG', '-'.repeat(40));
-    if (r.consumption.length) r.consumption.forEach(l => L.push(`Day ${l.day} · ${l.slot} — ${l.food} — ${!l.delivered ? 'Not delivered yet' : l.response || 'Awaiting nurse report'}${l.response && l.response !== 'Fully consumed' && l.reason ? ' (' + l.reason + ')' : ''}`));
-    else L.push('No consumption reports on record.');
-    L.push('', 'LAB REPORTS', '-'.repeat(40));
-    if (r.labReports.length) {
-      for (const g of this.labGroups(r.labReports)) {
-        L.push(g.dateLabel);
-        for (const t of g.tests) {
-          const files = t.reportFiles.length
-            ? t.reportFiles.map(f => `${f.fileName} (${dateTimeOf(f.uploadedAtUtc)})`).join(', ')
-            : 'Awaiting upload';
-          L.push(`  #${t.orderNo} | ${dateTimeOf(t.requestedAtUtc)} | ${t.testName}${t.isMandatory ? '*' : ''} | ${files}`);
-        }
-      }
-    } else L.push('No lab reports for this patient.');
-    const url = URL.createObjectURL(new Blob([L.join('\n')], { type: 'text/plain;charset=utf-8' }));
+  private save(blob: Blob, name: string) {
+    const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = url; a.download = `${r.ipNo}-complete-record.txt`;
+    a.href = url; a.download = name;
     document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  }
+
+  /** One patient: details + history rows as PDF. */
+  download(r: PatientRecord) { this.downloadPdf(r.orderId, r.uhid); }
+  downloadPdf(orderId: number, uhid: string) {
+    this.error.set('');
+    this.api.recordPdf(orderId).subscribe({ next: blob => this.save(blob, `${uhid}_record.pdf`), error: e => this.error.set(errMsg(e, 'Could not download the record.')) });
+  }
+
+  /** The whole (filtered) table as Excel; each patient name inside the file links to that patient's own sheet. */
+  downloadTable() {
+    this.downloading.set(true); this.error.set('');
+    this.api.historyExcel(this.search().trim() || undefined, this.from() || undefined, this.to() || undefined).subscribe({
+      next: blob => { this.downloading.set(false); this.save(blob, `History_${new Date().toISOString().slice(0, 10)}.xlsx`); },
+      error: e => { this.downloading.set(false); this.error.set(errMsg(e, 'Could not download the table.')); }
+    });
   }
 }

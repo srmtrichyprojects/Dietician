@@ -132,7 +132,7 @@ export class FoodStatusComponent {
     return this.feedbacks().find(f => f.orderId === o.orderId && f.dayNumber === m.day && slotKey(f.mealSlot) === slotKey(m.slot)) ?? null;
   }
 
-  activeDay = computed(() => this.day() ?? this.order()?.currentDay ?? null);
+  activeDay = computed(() => this.day() ?? this.order()?.currentDay ?? 1);
   dayList = computed(() => Array.from({ length: this.order()?.days ?? 0 }, (_, i) => i + 1));
   dayMeals = computed(() => { const d = this.activeDay(); return d == null ? [] : (this.order()?.meals ?? []).filter(m => m.day === d); });
   divLabel = computed(() => ({ Free: 'Free of cost', Payable: 'Payable', Subsidized: 'Subsidized' } as Record<string, string>)[this.order()?.division ?? ''] ?? '');
@@ -160,8 +160,8 @@ export class FoodStatusComponent {
     const oral = o.mode === 'Oral', npo = o.mode === 'Npo';
     const n = o.slots.length;
     const today = o.currentDay != null ? o.meals.filter(m => m.day === o.currentDay) : [];
-    const anyDelivered = o.meals.some(m => m.delivered);
-    const anyReported = o.meals.some(m => m.response);
+    const anyDelivered = today.some(m => m.delivered);
+    const anyReported = today.some(m => m.response);
     const raw: { label: string; done: boolean; declined?: boolean; sub: string }[] = [
       { label: 'Doctor Review', done: true, sub: 'By doctor' },
       { label: 'Chart Prescribed', done: o.chartPrescribed, sub: o.chartPrescribed ? (npo ? 'Dietitian · NPO' : `Dietitian · ${n} meal slot${n === 1 ? '' : 's'}`) : 'Awaiting dietitian' }

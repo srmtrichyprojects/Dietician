@@ -23,6 +23,7 @@ import { IconComponent } from '../../shared/icon.component';
         <div class="px-6 py-4 border-b border-slate-100 flex items-start justify-between gap-3 flex-wrap">
           <div class="flex-1 min-w-0">
             <span class="font-semibold text-slate-900">{{ d.query.patientName }}</span>
+            @if (d.query.subject) { <p class="text-sm text-slate-700 mt-0.5"><span class="font-medium text-slate-500">Subject:</span> {{ d.query.subject }}</p> }
             <p class="text-xs text-slate-400 mt-0.5">{{ d.query.uhid ? d.query.uhid + ' · ' : '' }}{{ d.query.ipNo ? d.query.ipNo + ' · ' : '' }}{{ d.query.ward ? d.query.department + ' · ' + d.query.ward : '' }}</p>
             <p class="text-xs text-slate-500 mt-1">
               <span class="font-medium text-slate-600">From:</span> {{ d.query.fromRole }} - {{ d.query.fromPersonName }}
@@ -34,7 +35,7 @@ import { IconComponent } from '../../shared/icon.component';
             <span class="chip" [class]="d.query.status === 'Resolved' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'">
               {{ d.query.status }}
             </span>
-            @if (d.query.status === 'Pending') {
+            @if (d.query.status === 'Pending' && d.query.canResolve) {
               <button type="button" [disabled]="resolving()" (click)="resolve()"
                 class="inline-flex items-center justify-center gap-1.5 text-xs sm:text-sm font-semibold px-3.5 py-1.5 rounded-xl border border-emerald-600 text-emerald-700 hover:bg-emerald-50 transition-colors disabled:opacity-60">
                 Mark as resolved

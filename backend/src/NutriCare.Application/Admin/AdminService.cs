@@ -123,7 +123,7 @@ public class AdminService : IAdminService
     public async Task<AdminDashboardDto> GetDashboardAsync(CancellationToken ct)
     {
         var counts = await _db.Users.AsNoTracking()
-            .Where(u => u.Role != UserRole.Admin)
+            .Where(u => u.IsActive && u.Role != UserRole.Admin)
             .GroupBy(u => u.Role)
             .Select(g => new { Role = g.Key, Count = g.Count() })
             .ToListAsync(ct);
@@ -415,17 +415,6 @@ public class AdminService : IAdminService
         return new PagedResult<AuditLogDto>(items, total, page, pageSize);
     }
 
-    private static string OrderStatusLabel(DietOrder? o)
-    {
-        if (o == null) return "No review";
-        if (!o.ChartPrescribed) return "Pending";
-        if (o.Frozen) return "Freezed";
-        if (o.Mode == FeedingMode.Oral && o.Confirmation == ConfirmationStatus.Pending) return "Sent to nurse";
-        if (o.Mode == FeedingMode.Oral && o.Confirmation == ConfirmationStatus.Declined) return "Queried";
-        if (o.Mode == FeedingMode.Npo) return "Sent to nurse";
-        return "Yet to freeze";
-    }
-
     public async Task<PagedResult<AdminReportRowDto>> ListReportsAsync(string? search, DateOnly? from, DateOnly? to, int page, int pageSize, CancellationToken ct)
     {
         page = Math.Max(1, page);
@@ -445,9 +434,18 @@ public class AdminService : IAdminService
         var ids = patients.Select(p => p.Id).ToList();
         var orders = await _db.DietOrders.AsNoTracking()
             .Include(o => o.OrderedByDoctor)
+            .Include(o => o.PlanItems)
+            .Include(o => o.Meals)
             .Where(o => ids.Contains(o.PatientId))
             .OrderByDescending(o => o.IsActive).ThenByDescending(o => o.Id)
             .ToListAsync(ct);
+
+        var pendingQueryPatientIds = (await _db.Queries.AsNoTracking()
+            .Where(qu => qu.Status == QueryStatus.Pending && qu.PatientId != null && ids.Contains(qu.PatientId.Value))
+            .Select(qu => qu.PatientId!.Value)
+            .Distinct()
+            .ToListAsync(ct)).ToHashSet();
+        var today = OrderRules.Today();
 
         var rows = patients.Select(p =>
         {
@@ -456,7 +454,7 @@ public class AdminService : IAdminService
                 p.Id, p.Uhid, p.IpNo, p.Name, p.Ward.Department.Name, p.Ward.Name, Labels.Bed(p.Bed),
                 o?.OrderedByDoctor?.FullName ?? "—",
                 o != null ? Labels.Mode(o.Mode) : "—",
-                OrderStatusLabel(o),
+                o == null ? "No review" : OrderRules.DietitianStatus(o, today, pendingQueryPatientIds.Contains(p.Id)),
                 p.AdmittedOn);
         }).ToList();
 
@@ -504,8 +502,11 @@ public class AdminService : IAdminService
             else
                 timeline.Add(new("Kitchen Freeze", o.Frozen ? "Done" : "Pending", o.Frozen ? "Frozen & sent to kitchen" : "Not frozen yet"));
 
-            var delivered = o.Meals.Count(m => m.Stage >= MealStage.Delivered);
-            timeline.Add(new("Delivery", delivered > 0 ? "Done" : "Pending", o.Frozen ? $"{delivered}/{o.Meals.Count} meals delivered" : "Waiting for freeze"));
+            if (o.Mode != FeedingMode.Npo)
+            {
+                var delivered = o.Meals.Count(m => m.Stage >= MealStage.Delivered);
+                timeline.Add(new("Delivery", delivered > 0 ? "Done" : "Pending", o.Frozen ? $"{delivered}/{o.Meals.Count} meals delivered" : "Waiting for freeze"));
+            }
         }
 
         var meals = o == null ? new List<AdminReportMealLogDto>()
@@ -524,7 +525,7 @@ public class AdminService : IAdminService
         var labs = labRows.Select(t => new LabTestDto(
             t.Id, t.PatientId, p.Name, p.Uhid, p.IpNo, t.TestName, t.Instruction, t.Priority, t.OrderNo, t.IsMandatory, t.SortOrder, t.Status,
             t.RequestedByDoctor?.FullName ?? "", t.RequestedAtUtc, t.ReportedAtUtc,
-            t.ReportFiles.OrderBy(f => f.Id).Select(f => new LabTestReportFileDto(f.Id, f.FileName, f.ContentType, f.SizeBytes, f.UploadedAtUtc)).ToList())).ToList();
+            t.ReportFiles.OrderBy(f => f.Id).Select(f => new LabTestReportFileDto(f.Id, f.FileName, f.ContentType, f.SizeBytes, f.UploadedAtUtc)).ToList(), t.OrderCode)).ToList();
 
         var queries = await _db.Queries.AsNoTracking().Where(q => q.PatientId == patientId).Select(q => q.Status).ToListAsync(ct);
         var qSummary = new AdminReportQueriesSummaryDto(queries.Count, queries.Count(s => s == QueryStatus.Pending), queries.Count(s => s == QueryStatus.Resolved));

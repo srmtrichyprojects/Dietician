@@ -6,6 +6,7 @@ using NutriCare.Application.Lookups;
 using NutriCare.Application.Notifications;
 using NutriCare.Application.Patients;
 using NutriCare.Application.Queries;
+using NutriCare.Application.Sensory;
 using NutriCare.Domain.Enums;
 
 namespace NutriCare.Api.Controllers;
@@ -61,7 +62,7 @@ public class QueriesController : ControllerBase
     [HttpPost("{id:int}/resolve")] public async Task<QueryDetailDto> Resolve(int id, CancellationToken ct) => await _svc.ResolveAsync(id, ct);
 }
 
-[ApiController, Authorize(Roles = nameof(UserRole.Doctor) + "," + nameof(UserRole.Dietitian) + "," + nameof(UserRole.Nurse) + "," + nameof(UserRole.Kitchen) + "," + nameof(UserRole.Transport) + "," + nameof(UserRole.Admin))]
+[ApiController, Authorize(Roles = nameof(UserRole.Doctor) + "," + nameof(UserRole.Dietitian) + "," + nameof(UserRole.Nurse) + "," + nameof(UserRole.Admin))]
 [Route("api/history")]
 public class HistoryController : ControllerBase
 {
@@ -73,6 +74,25 @@ public class HistoryController : ControllerBase
         => await _svc.ListAsync(search, from, to, ct);
 
     [HttpGet("{orderId:int}")] public async Task<PatientRecordDto> Record(int orderId, CancellationToken ct) => await _svc.RecordAsync(orderId, ct);
+
+    /// <summary>The whole (filtered) history table as Excel; each patient name links to that patient's own sheet.</summary>
+    [HttpGet("export.xlsx")]
+    public async Task<IActionResult> Export([FromQuery] string? search, [FromQuery] DateOnly? from, [FromQuery] DateOnly? to, CancellationToken ct)
+    {
+        var rows = await _svc.ListAsync(search, from, to, ct);
+        var records = new List<PatientRecordDto>();
+        foreach (var r in rows) records.Add(await _svc.RecordAsync(r.OrderId, ct));
+        return File(NutriCare.Api.HistoryExport.Workbook(rows, records),
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", $"History_{DateTime.UtcNow.AddHours(5.5):yyyyMMdd}.xlsx");
+    }
+
+    /// <summary>One patient's record (details + history rows) as PDF.</summary>
+    [HttpGet("{orderId:int}/record.pdf")]
+    public async Task<IActionResult> RecordPdf(int orderId, CancellationToken ct)
+    {
+        var rec = await _svc.RecordAsync(orderId, ct);
+        return File(NutriCare.Api.HistoryExport.RecordPdf(rec), "application/pdf", $"{rec.Uhid}_record.pdf");
+    }
 }
 
 [ApiController, Authorize(Roles = nameof(UserRole.Doctor) + "," + nameof(UserRole.Dietitian) + "," + nameof(UserRole.Nurse) + "," + nameof(UserRole.Kitchen) + "," + nameof(UserRole.Transport) + "," + nameof(UserRole.Admin))]
@@ -122,6 +142,17 @@ public class LabTestsController : ControllerBase
         return await _svc.UploadReportsAsync(labTestId, items, ct);
     }
 
+    [HttpGet("patient/{patientId:int}/files.zip"), Authorize(Roles = nameof(UserRole.Nurse) + "," + nameof(UserRole.Dietitian))]
+    public async Task<IActionResult> DownloadAllZip(int patientId, CancellationToken ct)
+    {
+        var f = await _svc.DownloadAllReportsZipAsync(patientId, ct);
+        return File(f.Content, f.ContentType, f.FileName);
+    }
+
+    /// <summary>The dietitian opened the lab records of a patient: clears the red "New" badge.</summary>
+    [HttpPost("patient/{patientId:int}/seen"), Authorize(Roles = nameof(UserRole.Dietitian))]
+    public async Task<IActionResult> MarkSeen(int patientId, CancellationToken ct) { await _svc.MarkSeenAsync(patientId, ct); return NoContent(); }
+
     [HttpGet("reports/{fileId:int}/download"), Authorize(Roles = nameof(UserRole.Doctor) + "," + nameof(UserRole.Nurse) + "," + nameof(UserRole.Dietitian))]
     public async Task<IActionResult> DownloadReport(int fileId, CancellationToken ct)
     {
@@ -143,4 +174,20 @@ public class DoctorLabReportsController : ControllerBase
         var f = await _svc.DownloadAllReportsZipAsync(id, ct);
         return File(f.Content, f.ContentType, f.FileName);
     }
+}
+
+[ApiController, Authorize(Roles = nameof(UserRole.Dietitian) + "," + nameof(UserRole.Kitchen))]
+[Route("api/sensory")]
+public class SensoryController : ControllerBase
+{
+    private readonly ISensoryService _svc;
+    public SensoryController(ISensoryService svc) { _svc = svc; }
+
+    [HttpGet] public async Task<SensoryDayDto> Get([FromQuery] DateOnly? date, CancellationToken ct) => await _svc.GetAsync(date, ct);
+
+    [HttpPost("observations"), Authorize(Roles = nameof(UserRole.Dietitian))]
+    public async Task<IActionResult> Save(SaveSensoryRequest req, CancellationToken ct) { await _svc.SaveAsync(req, ct); return NoContent(); }
+
+    [HttpPost("request"), Authorize(Roles = nameof(UserRole.Kitchen))]
+    public async Task<IActionResult> Request(RequestSensoryRequest req, CancellationToken ct) { await _svc.RequestAsync(req, ct); return NoContent(); }
 }

@@ -84,7 +84,12 @@ The login page shows **no** demo credentials. The seeded users are:
 | Dietitian | Anita Das | anita.das@nutricare.com | `Dietitian@123` |
 | Dietitian | Vijay Nair | vijay.nair@nutricare.com | `Dietitian@123` |
 | Nurse | Divya Nair (Wards 1–4) | divya.nair@nutricare.com | `Nurse@123` |
+| Nurse | Pooja Sharma (Ward 2) | pooja.sharma@nutricare.com | `Nurse@123` |
+| Nurse | Ananya Sen (Ward 3) | ananya.sen@nutricare.com | `Nurse@123` |
+| Nurse | Rekha Joshi (Ward 4) | rekha.joshi@nutricare.com | `Nurse@123` |
 | Nurse | Sunita Rao (Wards 5–7) | sunita.rao@nutricare.com | `Nurse@123` |
+| Nurse | Deepa Pillai (Ward 6) | deepa.pillai@nutricare.com | `Nurse@123` |
+| Nurse | Sneha Kulkarni (Ward 7) | sneha.kulkarni@nutricare.com | `Nurse@123` |
 | Kitchen | Ramesh Babu | ramesh.babu@nutricare.com | `Kitchen@123` |
 | Transport | Suresh Yadav | suresh.yadav@nutricare.com | `Transport@123` |
 | Admin | Anil Sharma | anil.sharma@nutricare.com | `Admin@123` |

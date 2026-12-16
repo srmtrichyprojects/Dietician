@@ -232,7 +232,23 @@ public static class DbSeeder
         U("Anita Das", "anita.das@nutricare.com", UserRole.Dietitian, "Dietitian@123", "Clinical Nutrition", "Clinical Dietitian", "DIE-2020-021", "+91 98410 33302");
         U("Vijay Nair", "vijay.nair@nutricare.com", UserRole.Dietitian, "Dietitian@123", "Clinical Nutrition", "Clinical Dietitian", "DIE-2022-034", "+91 98410 33303");
         var nurse1 = U("Divya Nair", "divya.nair@nutricare.com", UserRole.Nurse, "Nurse@123", "ICU", "Staff Nurse", "NUR-2017-063", "+91 98420 44401", null, 1);
+        var nurseW2 = U("Pooja Sharma", "pooja.sharma@nutricare.com", UserRole.Nurse, "Nurse@123", "Cardiology", "Staff Nurse", "NUR-2020-091", "+91 98420 44403", null, 2);
+        var nurseW3 = U("Ananya Sen", "ananya.sen@nutricare.com", UserRole.Nurse, "Nurse@123", "Cardiology", "Staff Nurse", "NUR-2020-092", "+91 98420 44404", null, 3);
+        var nurseW4 = U("Rekha Joshi", "rekha.joshi@nutricare.com", UserRole.Nurse, "Nurse@123", "General Medicine", "Staff Nurse", "NUR-2021-093", "+91 98420 44405", null, 4);
         var nurse2 = U("Sunita Rao", "sunita.rao@nutricare.com", UserRole.Nurse, "Nurse@123", "General Medicine", "Staff Nurse", "NUR-2019-088", "+91 98420 44402", null, 5);
+        var nurseW6 = U("Deepa Pillai", "deepa.pillai@nutricare.com", UserRole.Nurse, "Nurse@123", "Orthopedics", "Staff Nurse", "NUR-2021-094", "+91 98420 44406", null, 6);
+        var nurseW7 = U("Sneha Kulkarni", "sneha.kulkarni@nutricare.com", UserRole.Nurse, "Nurse@123", "Pediatrics", "Staff Nurse", "NUR-2022-095", "+91 98420 44407", null, 7);
+        AppUser NurseForWard(string wardName) => wardName switch
+        {
+            "Ward 1" => nurse1,
+            "Ward 2" => nurseW2,
+            "Ward 3" => nurseW3,
+            "Ward 4" => nurseW4,
+            "Ward 5" => nurse2,
+            "Ward 6" => nurseW6,
+            "Ward 7" => nurseW7,
+            _ => nurse1
+        };
         var kitchen1 = U("Ramesh Babu", "ramesh.babu@nutricare.com", UserRole.Kitchen, "Kitchen@123", "Dietary Kitchen", "Kitchen Supervisor", "KIT-2016-005", "+91 98430 55501");
         var transport1 = U("Suresh Yadav", "suresh.yadav@nutricare.com", UserRole.Transport, "Transport@123", "Hospital Transport", "Transport Lead", "TRN-2018-014", "+91 98440 66601");
         var admin1 = U("System Admin", "admin@nutricare.com", UserRole.Admin, "Admin@123", "Administration", "System Administrator", "ADM-001", "+91 98450 77701");
@@ -337,7 +353,6 @@ public static class DbSeeder
         MealSlot? todayAwaitingSignoffSlot = todayPastSlots.Count >= 3 ? todayPastSlots[^3] : null;
 
         var dispatchMap = new Dictionary<(DateOnly date, MealSlot slot, string wardName), DispatchReport>();
-        var slotHasDelivered = new HashSet<(DateOnly date, MealSlot slot)>();
 
         // ── helper that builds an order with plan + meal tracking ──
         DietOrder Build(OrderSeed s, bool active, int startDaysAgo, string notes)
@@ -449,23 +464,10 @@ public static class DbSeeder
                                 m = Full;
                         }
 
-                        if (mealDate == today && s.Key == "P-003" && slot == Dinner)
-                        {
-                            m = tPrep <= now ? Prep : Pend;
-                        }
-
-                        if (mealDate == today && s.Key == "P-018")
-                        {
-                            m = slot == Lunch ? Prep : Pend;
-                            if (slot == Lunch && tPrep > now) tPrep = now.AddMinutes(-15);
-                        }
-                        else
-                        {
-                            if (m.Stage == MealStage.Received && tRecv > now) m = Deliv;
-                            if (m.Stage == MealStage.Delivered && tDeliv > now) m = Disp;
-                            if (m.Stage == MealStage.Dispatched && tDisp > now) m = Pend;
-                            if (m.Stage == MealStage.Prepared && tPrep > now) m = Pend;
-                        }
+                        if (m.Stage == MealStage.Received && tRecv > now) m = Deliv;
+                        if (m.Stage == MealStage.Delivered && tDeliv > now) m = Disp;
+                        if (m.Stage == MealStage.Dispatched && tDisp > now) m = Pend;
+                        if (m.Stage == MealStage.Prepared && tPrep > now) m = Pend;
 
                         var resp = m.Stage == MealStage.Received && tReport <= now ? m.R : ConsumptionResponse.None;
                         var reason = resp != ConsumptionResponse.None ? m.Reason : null;
@@ -488,10 +490,9 @@ public static class DbSeeder
                                 db.DispatchReports.Add(dr);
                             }
                             t.DispatchReport = dr;
-                            if (m.Stage >= MealStage.Delivered) slotHasDelivered.Add((mealDate, slot));
                         }
                         if (m.Stage >= MealStage.Delivered) t.DeliveredAtUtc = tDeliv;
-                        if (m.Stage >= MealStage.Received) { t.ReceivedAtUtc = tRecv; t.ReceivedBy = p.Ward.Name is "Ward 5" or "Ward 6" or "Ward 7" ? nurse2 : nurse1; }
+                        if (m.Stage >= MealStage.Received) { t.ReceivedAtUtc = tRecv; t.ReceivedBy = NurseForWard(p.Ward.Name); }
                         if (resp != ConsumptionResponse.None) t.ReportedAtUtc = tReport;
                         o.Meals.Add(t);
                     }
@@ -631,10 +632,10 @@ public static class DbSeeder
 
         await db.SaveChangesAsync();
 
-        // mark acknowledged on all seeded dispatch reports for slots that already have deliveries (before first delivery)
-        foreach (var ((date, slot, _), dr) in dispatchMap)
+        // mark acknowledged on each seeded dispatch report only when its own meals are Delivered or Received
+        foreach (var dr in dispatchMap.Values)
         {
-            if (!slotHasDelivered.Contains((date, slot))) continue;
+            if (dr.Meals.Count == 0 || !dr.Meals.All(m => m.Stage >= MealStage.Delivered)) continue;
             var earliestDisp = dr.Meals.Where(m => m.DispatchedAtUtc.HasValue).Select(m => m.DispatchedAtUtc!.Value).Min();
             dr.AcknowledgedBy = transport1;
             dr.AcknowledgedAtUtc = earliestDisp.AddMinutes(7);
@@ -706,7 +707,8 @@ public static class DbSeeder
         // ── queries (one chat thread per patient + pair of roles; Transport ward queries have no patient) ──
         Query Q(string? key, int? ward, AppUser from, UserRole fromRole, UserRole to, QueryStatus st, AppUser? resolvedBy, int minutesAgo, params (AppUser who, UserRole role, string text, int minsAgo)[] msgs)
         {
-            var q = new Query { CreatedBy = from, FromRole = fromRole, ToRole = to, Text = msgs[0].text, Status = st, CreatedAt = now.AddMinutes(-minutesAgo) };
+            var subj = msgs[0].text.Length <= 60 ? msgs[0].text.TrimEnd('.', '?', '!') : msgs[0].text[..57].TrimEnd() + "...";
+            var q = new Query { CreatedBy = from, FromRole = fromRole, ToRole = to, Text = msgs[0].text, Subject = subj, Status = st, CreatedAt = now.AddMinutes(-minutesAgo) };
             if (key != null) q.Patient = P[key];
             if (ward != null) q.Ward = W(ward.Value);
             foreach (var m in msgs) q.Messages.Add(new QueryMessage { Sender = m.who, SenderRole = m.role, Text = m.text, CreatedAt = now.AddMinutes(-m.minsAgo) });
@@ -802,7 +804,8 @@ public static class DbSeeder
         var abgSummary = System.Text.Encoding.UTF8.GetBytes("NutriCare Lab Attachment\nPatient: Kiran Rao (UHID-20242)\nNote: Repeat lactate 1.4 mmol/L\n");
         var fatimaReport = System.Text.Encoding.UTF8.GetBytes("NutriCare Lab Report\nPatient: Fatima Sheikh (UHID-20247)\nTest: Complete Blood Count (CBC)\nResult: Hb 12.6 g/dL, WBC 6,900 /uL, Platelets 2.6 L/uL\nStatus: Reported\n");
 
-        db.LabTests.AddRange(
+        var seedLabTests = new List<LabTest>
+        {
             // P-001 (Lakshmi Devi): 3 different days (2 days ago, yesterday, today x2), OrderNo 1..4
             new LabTest
             {
@@ -831,6 +834,12 @@ public static class DbSeeder
                 Priority = LabTestPriority.High, OrderNo = 4, IsMandatory = false, SortOrder = 2, Status = LabTestStatus.Pending,
                 RequestedByDoctor = doc1, RequestedAtUtc = p1T4Order
             },
+            new LabTest
+            {
+                Patient = P["P-001"], TestName = "HbA1c", Instruction = "Fasting not required",
+                Priority = LabTestPriority.Low, OrderNo = 5, IsMandatory = true, SortOrder = 3, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = p1T4Order.AddMinutes(1)
+            },
             // P-002 (Kiran Rao): yesterday (2 files) + today (pending)
             new LabTest
             {
@@ -856,13 +865,38 @@ public static class DbSeeder
                 Priority = LabTestPriority.Low, OrderNo = 1, IsMandatory = false, SortOrder = 1, Status = LabTestStatus.Pending,
                 RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(25)
             },
+            // P-003 has 4 more tests ordered together, none uploaded yet (shows 0/5 in the nurse's Lab Records)
+            new LabTest
+            {
+                Patient = P["P-003"], TestName = "Fasting Blood Sugar", Instruction = "12 hour fasting sample",
+                Priority = LabTestPriority.High, OrderNo = 2, IsMandatory = true, SortOrder = 2, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(24)
+            },
+            new LabTest
+            {
+                Patient = P["P-003"], TestName = "HbA1c", Instruction = null,
+                Priority = LabTestPriority.Low, OrderNo = 3, IsMandatory = false, SortOrder = 3, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(23)
+            },
+            new LabTest
+            {
+                Patient = P["P-003"], TestName = "Thyroid Profile (T3, T4, TSH)", Instruction = "Morning sample preferred",
+                Priority = LabTestPriority.Low, OrderNo = 4, IsMandatory = false, SortOrder = 4, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(22)
+            },
+            new LabTest
+            {
+                Patient = P["P-003"], TestName = "Serum Creatinine", Instruction = "Renal function baseline",
+                Priority = LabTestPriority.High, OrderNo = 5, IsMandatory = true, SortOrder = 5, Status = LabTestStatus.Pending,
+                RequestedByDoctor = doc1, RequestedAtUtc = TodayOrderTime(21)
+            },
             // P-007 (Fatima Sheikh): yesterday reported (empty Investigation today, visible in Lab Reports)
             new LabTest
             {
                 Patient = P["P-007"], TestName = "Complete Blood Count (CBC)", Instruction = "Routine follow-up count",
                 Priority = LabTestPriority.Low, OrderNo = 1, IsMandatory = false, SortOrder = 1, Status = LabTestStatus.Reported,
-                RequestedByDoctor = doc1, RequestedAtUtc = IstUtc(today.AddDays(-1), 8, 0), ReportedAtUtc = IstUtc(today.AddDays(-1), 11, 30), ReportedByUser = nurse1,
-                ReportFiles = new List<LabTestReportFile> { new() { FileName = "CBC_Report_Fatima.txt", ContentType = "text/plain", SizeBytes = fatimaReport.Length, Content = fatimaReport, UploadedAtUtc = IstUtc(today.AddDays(-1), 11, 30), UploadedByUser = nurse1 } }
+                RequestedByDoctor = doc1, RequestedAtUtc = IstUtc(today.AddDays(-1), 8, 0), ReportedAtUtc = IstUtc(today.AddDays(-1), 11, 30), ReportedByUser = nurseW4,
+                ReportFiles = new List<LabTestReportFile> { new() { FileName = "CBC_Report_Fatima.txt", ContentType = "text/plain", SizeBytes = fatimaReport.Length, Content = fatimaReport, UploadedAtUtc = IstUtc(today.AddDays(-1), 11, 30), UploadedByUser = nurseW4 } }
             },
             // P-008 (Rohan Kapoor, doc2): today pending
             new LabTest
@@ -871,7 +905,16 @@ public static class DbSeeder
                 Priority = LabTestPriority.High, OrderNo = 1, IsMandatory = true, SortOrder = 1, Status = LabTestStatus.Pending,
                 RequestedByDoctor = doc2, RequestedAtUtc = TodayOrderTime(50)
             }
-        );
+        };
+
+        // readable unique order numbers: ORD-ddMMyy-<UHID digits>-<n-th order of that patient on that IST day>
+        foreach (var grp in seedLabTests.GroupBy(t => (t.Patient.Uhid, Day: t.RequestedAtUtc.AddHours(5.5).Date)))
+        {
+            var n = 0;
+            foreach (var t in grp.OrderBy(t => t.RequestedAtUtc).ThenBy(t => t.OrderNo))
+                t.OrderCode = OrderRules.LabOrderCode(t.Patient.Uhid, t.RequestedAtUtc, ++n);
+        }
+        db.LabTests.AddRange(seedLabTests);
 
         await db.SaveChangesAsync();
 

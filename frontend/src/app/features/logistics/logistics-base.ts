@@ -1,5 +1,6 @@
 import { computed, effect, inject, signal, untracked } from '@angular/core';
 import { ApiService } from '../../core/api.service';
+import { errMsg } from '../../core/auth.interceptor';
 import { ProductionLine } from '../../core/models';
 import { PollService } from '../../core/poll.service';
 import { MEAL_TIMES, fmtQty } from '../../core/export';
@@ -29,7 +30,12 @@ export abstract class LogisticsBase {
     effect(() => { this.poll.tick(); untracked(() => this.load()); });
   }
 
-  load() { this.api.production().subscribe({ next: l => { this.lines.set(l); this.loaded.set(true); }, error: () => this.loaded.set(true) }); }
+  load() {
+    this.api.production().subscribe({
+      next: l => { this.lines.set(l); this.error.set(''); this.loaded.set(true); },
+      error: e => { this.error.set(errMsg(e, 'Could not load meal data.')); this.loaded.set(true); }
+    });
+  }
 
   /** all meals of a slot, with their stage */
   mealsFor = (slot: string) => mealsOf(forSlot(this.lines(), slot));

@@ -21,7 +21,7 @@ public static class OrderMapper
                 m.Stage >= MealStage.Delivered,
                 m.Response == ConsumptionResponse.None ? null : Labels.Response(m.Response),
                 m.Reason,
-                m.SentToKitchenAtUtc ?? m.CreatedAt, OrderRules.MealLockAtUtc(m)))
+                m.SentToKitchenAtUtc ?? m.CreatedAt, OrderRules.MealLockAtUtc(o, m)))
             .ToList();
 
         var todaySlots = currentDay.HasValue

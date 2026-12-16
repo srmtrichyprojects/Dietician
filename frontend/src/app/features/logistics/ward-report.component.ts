@@ -21,7 +21,7 @@ import { WardReport } from './production';
             <td class="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap">{{ w.ward }}</td>
             <td class="px-4 py-3.5 font-mono text-xs text-slate-600 whitespace-nowrap">@for (i of w.items; track i.id + i.item + i.unit) { <div>{{ i.id }}</div> }</td>
             <td class="px-4 py-3.5 text-sm text-slate-700 min-w-[320px]">
-              @for (i of w.items; track i.id + i.item + i.unit) { <div>{{ i.item }} × {{ fmt(i.qty) }} {{ i.unit }}</div> }
+              @for (i of w.items; track i.id + i.item + i.unit) { <div>{{ i.item }} × {{ fmt(i.qty) }}</div> }
               @if (showFeedback()) {
                 @for (fb of feedbacksFor(w.ward); track $index) {
                   <div class="mt-2 pt-2 border-t border-slate-100 flex items-center gap-2 flex-wrap text-xs">

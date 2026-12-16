@@ -29,18 +29,17 @@ import { SlotTabsComponent } from '../logistics/slot-tabs.component';
       </div>
       <div class="overflow-x-auto overflow-y-hidden">
         <table class="w-full">
-          <thead><tr class="bg-slate-50 border-b border-slate-200"><th class="th">Food Item ID</th><th class="th">Food Item</th><th class="th">Quantity</th><th class="th">Patients</th><th class="th">Cooking Instructions</th></tr></thead>
+          <thead><tr class="bg-slate-50 border-b border-slate-200"><th class="th">Food Item ID</th><th class="th">Food Item</th><th class="th">Quantity</th><th class="th">Cooking Instructions</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
             @for (r of rows(); track r.key) {
-              <tr class="hover:bg-slate-50 transition-colors align-top">
+              <tr class="hover:bg-slate-50 transition-colors align-top" [class.bg-amber-50]="r.revised">
                 <td class="px-4 py-3.5 font-mono text-xs text-slate-600 whitespace-nowrap">{{ r.id }}</td>
-                <td class="px-4 py-3.5 text-sm font-semibold text-slate-800">{{ r.item }}</td>
-                <td class="px-4 py-3.5 text-sm font-semibold text-slate-800 tabular-nums whitespace-nowrap">{{ fmt(r.total) }} {{ r.unit }}</td>
-                <td class="px-4 py-3.5 text-sm text-slate-600">{{ r.patients }}</td>
-                <td class="px-4 py-3.5 text-sm text-slate-700 max-w-[360px]">{{ r.instruction }}</td>
+                <td class="px-4 py-3.5 text-sm font-semibold text-slate-800">{{ r.item }} @if (r.revised) { <span class="chip bg-amber-50 text-amber-700 border-amber-200 ml-2">Revised</span> }</td>
+                <td class="px-4 py-3.5 text-sm font-semibold text-slate-800 tabular-nums whitespace-nowrap">{{ fmt(r.total) }}</td>
+                <td class="px-4 py-3.5 text-sm text-slate-700 max-w-[360px]">{{ r.instruction || '-' }}</td>
               </tr>
             } @empty {
-              <tr><td colspan="5" class="py-12 text-center text-slate-400 text-sm">{{ loaded() ? 'No patients have a ' + dashSlot() + ' meal prescribed today.' : 'Loading…' }}</td></tr>
+              <tr><td colspan="4" class="py-12 text-center text-slate-400 text-sm">{{ loaded() ? 'No patients have a ' + dashSlot() + ' meal prescribed today.' : 'Loading…' }}</td></tr>
             }
           </tbody>
         </table>
