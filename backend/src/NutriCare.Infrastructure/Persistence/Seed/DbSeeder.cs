@@ -226,18 +226,18 @@ public static class DbSeeder
             db.Users.Add(u);
             return u;
         }
-        var doc1 = U("Dr. Arun Kumar", "arun.kumar@nutricare.com", UserRole.Doctor, "Doctor@123", "ICU", "Senior Consultant — Clinical Nutrition", "DOC-2019-047", "+91 98400 11145", "TNMC 201934", 1, 2, 3, 4);
-        var doc2 = U("Dr. Meera Iyer", "meera.iyer@nutricare.com", UserRole.Doctor, "Doctor@123", "General Medicine", "Consultant — General Medicine", "DOC-2021-112", "+91 98400 22210", "TNMC 214556", 5, 6, 7);
-        var diet1 = U("Kavya Reddy", "kavya.reddy@nutricare.com", UserRole.Dietitian, "Dietitian@123", "Clinical Nutrition", "Chief Dietitian", "DIE-2018-009", "+91 98410 33301");
-        U("Anita Das", "anita.das@nutricare.com", UserRole.Dietitian, "Dietitian@123", "Clinical Nutrition", "Clinical Dietitian", "DIE-2020-021", "+91 98410 33302");
-        U("Vijay Nair", "vijay.nair@nutricare.com", UserRole.Dietitian, "Dietitian@123", "Clinical Nutrition", "Clinical Dietitian", "DIE-2022-034", "+91 98410 33303");
-        var nurse1 = U("Divya Nair", "divya.nair@nutricare.com", UserRole.Nurse, "Nurse@123", "ICU", "Staff Nurse", "NUR-2017-063", "+91 98420 44401", null, 1);
-        var nurseW2 = U("Pooja Sharma", "pooja.sharma@nutricare.com", UserRole.Nurse, "Nurse@123", "Cardiology", "Staff Nurse", "NUR-2020-091", "+91 98420 44403", null, 2);
-        var nurseW3 = U("Ananya Sen", "ananya.sen@nutricare.com", UserRole.Nurse, "Nurse@123", "Cardiology", "Staff Nurse", "NUR-2020-092", "+91 98420 44404", null, 3);
-        var nurseW4 = U("Rekha Joshi", "rekha.joshi@nutricare.com", UserRole.Nurse, "Nurse@123", "General Medicine", "Staff Nurse", "NUR-2021-093", "+91 98420 44405", null, 4);
-        var nurse2 = U("Sunita Rao", "sunita.rao@nutricare.com", UserRole.Nurse, "Nurse@123", "General Medicine", "Staff Nurse", "NUR-2019-088", "+91 98420 44402", null, 5);
-        var nurseW6 = U("Deepa Pillai", "deepa.pillai@nutricare.com", UserRole.Nurse, "Nurse@123", "Orthopedics", "Staff Nurse", "NUR-2021-094", "+91 98420 44406", null, 6);
-        var nurseW7 = U("Sneha Kulkarni", "sneha.kulkarni@nutricare.com", UserRole.Nurse, "Nurse@123", "Pediatrics", "Staff Nurse", "NUR-2022-095", "+91 98420 44407", null, 7);
+        var doc1 = U("Dr. Arun Kumar", "doctor1@dietportal.com", UserRole.Doctor, "Doctor@123", "ICU", "Senior Consultant — Clinical Nutrition", "DOC-2019-047", "+91 98400 11145", "TNMC 201934", 1, 2, 3, 4);
+        var doc2 = U("Dr. Meera Iyer", "doctor2@dietportal.com", UserRole.Doctor, "Doctor@123", "General Medicine", "Consultant — General Medicine", "DOC-2021-112", "+91 98400 22210", "TNMC 214556", 5, 6, 7);
+        var diet1 = U("Kavya Reddy", "dietitian1@dietportal.com", UserRole.Dietitian, "Dietitian@123", "Clinical Nutrition", "Chief Dietitian", "DIE-2018-009", "+91 98410 33301");
+        U("Anita Das", "dietitian2@dietportal.com", UserRole.Dietitian, "Dietitian@123", "Clinical Nutrition", "Clinical Dietitian", "DIE-2020-021", "+91 98410 33302");
+        U("Vijay Nair", "dietitian3@dietportal.com", UserRole.Dietitian, "Dietitian@123", "Clinical Nutrition", "Clinical Dietitian", "DIE-2022-034", "+91 98410 33303");
+        var nurse1 = U("Divya Nair", "nurse1@dietportal.com", UserRole.Nurse, "Nurse@123", "ICU", "Staff Nurse", "NUR-2017-063", "+91 98420 44401", null, 1);
+        var nurseW2 = U("Pooja Sharma", "nurse2@dietportal.com", UserRole.Nurse, "Nurse@123", "Cardiology", "Staff Nurse", "NUR-2020-091", "+91 98420 44403", null, 2);
+        var nurseW3 = U("Ananya Sen", "nurse3@dietportal.com", UserRole.Nurse, "Nurse@123", "Cardiology", "Staff Nurse", "NUR-2020-092", "+91 98420 44404", null, 3);
+        var nurseW4 = U("Rekha Joshi", "nurse4@dietportal.com", UserRole.Nurse, "Nurse@123", "General Medicine", "Staff Nurse", "NUR-2021-093", "+91 98420 44405", null, 4);
+        var nurse2 = U("Sunita Rao", "nurse5@dietportal.com", UserRole.Nurse, "Nurse@123", "General Medicine", "Staff Nurse", "NUR-2019-088", "+91 98420 44402", null, 5);
+        var nurseW6 = U("Deepa Pillai", "nurse6@dietportal.com", UserRole.Nurse, "Nurse@123", "Orthopedics", "Staff Nurse", "NUR-2021-094", "+91 98420 44406", null, 6);
+        var nurseW7 = U("Sneha Kulkarni", "nurse7@dietportal.com", UserRole.Nurse, "Nurse@123", "Pediatrics", "Staff Nurse", "NUR-2022-095", "+91 98420 44407", null, 7);
         AppUser NurseForWard(string wardName) => wardName switch
         {
             "Ward 1" => nurse1,
@@ -249,9 +249,9 @@ public static class DbSeeder
             "Ward 7" => nurseW7,
             _ => nurse1
         };
-        var kitchen1 = U("Ramesh Babu", "ramesh.babu@nutricare.com", UserRole.Kitchen, "Kitchen@123", "Dietary Kitchen", "Kitchen Supervisor", "KIT-2016-005", "+91 98430 55501");
-        var transport1 = U("Suresh Yadav", "suresh.yadav@nutricare.com", UserRole.Transport, "Transport@123", "Hospital Transport", "Transport Lead", "TRN-2018-014", "+91 98440 66601");
-        var admin1 = U("System Admin", "admin@nutricare.com", UserRole.Admin, "Admin@123", "Administration", "System Administrator", "ADM-001", "+91 98450 77701");
+        var kitchen1 = U("Ramesh Babu", "kitchen@dietportal.com", UserRole.Kitchen, "Kitchen@123", "Dietary Kitchen", "Kitchen Supervisor", "KIT-2016-005", "+91 98430 55501");
+        var transport1 = U("Suresh Yadav", "transport@dietportal.com", UserRole.Transport, "Transport@123", "Hospital Transport", "Transport Lead", "TRN-2018-014", "+91 98440 66601");
+        var admin1 = U("System Admin", "admin@dietportal.com", UserRole.Admin, "Admin@123", "Administration", "System Administrator", "ADM-001", "+91 98450 77701");
 
         // ── diet types & food catalogue ──
         foreach (var (div, list) in Diets)

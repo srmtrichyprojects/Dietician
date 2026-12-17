@@ -50,7 +50,7 @@ public class AuthService : IAuthService
         if (identifier.Contains('@'))
         {
             var email = identifier.ToLowerInvariant();
-            var user = await UsersWithWards().FirstOrDefaultAsync(u => u.Email == email, ct);
+            var user = await UsersWithWards().FirstOrDefaultAsync(u => u.Email.ToLower() == email, ct);
             if (user == null || !user.IsActive) throw new AppException(bad, 401);
 
             if (user.LockoutEndUtc.HasValue && user.LockoutEndUtc > DateTime.UtcNow)

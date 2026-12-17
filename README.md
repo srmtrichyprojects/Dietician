@@ -1,4 +1,4 @@
-# Dietician Management System
+# Dietitian Management System
 **Trichy SRM Medical College Hospital & Research Centre**
 
 Angular 20 · .NET 10 Web API (Clean Architecture) · PostgreSQL
@@ -78,21 +78,21 @@ The login page shows **no** demo credentials. The seeded users are:
 
 | Role | Name | Email | Password |
 |---|---|---|---|
-| Doctor | Dr. Arun Kumar (Wards 1–4) | arun.kumar@nutricare.com | `Doctor@123` |
-| Doctor | Dr. Meera Iyer (Wards 5–7) | meera.iyer@nutricare.com | `Doctor@123` |
-| Dietitian | Kavya Reddy | kavya.reddy@nutricare.com | `Dietitian@123` |
-| Dietitian | Anita Das | anita.das@nutricare.com | `Dietitian@123` |
-| Dietitian | Vijay Nair | vijay.nair@nutricare.com | `Dietitian@123` |
-| Nurse | Divya Nair (Wards 1–4) | divya.nair@nutricare.com | `Nurse@123` |
-| Nurse | Pooja Sharma (Ward 2) | pooja.sharma@nutricare.com | `Nurse@123` |
-| Nurse | Ananya Sen (Ward 3) | ananya.sen@nutricare.com | `Nurse@123` |
-| Nurse | Rekha Joshi (Ward 4) | rekha.joshi@nutricare.com | `Nurse@123` |
-| Nurse | Sunita Rao (Wards 5–7) | sunita.rao@nutricare.com | `Nurse@123` |
-| Nurse | Deepa Pillai (Ward 6) | deepa.pillai@nutricare.com | `Nurse@123` |
-| Nurse | Sneha Kulkarni (Ward 7) | sneha.kulkarni@nutricare.com | `Nurse@123` |
-| Kitchen | Ramesh Babu | ramesh.babu@nutricare.com | `Kitchen@123` |
-| Transport | Suresh Yadav | suresh.yadav@nutricare.com | `Transport@123` |
-| Admin | Anil Sharma | anil.sharma@nutricare.com | `Admin@123` |
+| Doctor | Dr. Arun Kumar (Wards 1–4) | doctor1@dietportal.com | `Doctor@123` |
+| Doctor | Dr. Meera Iyer (Wards 5–7) | doctor2@dietportal.com | `Doctor@123` |
+| Dietitian | Kavya Reddy | dietitian1@dietportal.com | `Dietitian@123` |
+| Dietitian | Anita Das | dietitian2@dietportal.com | `Dietitian@123` |
+| Dietitian | Vijay Nair | dietitian3@dietportal.com | `Dietitian@123` |
+| Nurse | Divya Nair (Wards 1–4) | nurse1@dietportal.com | `Nurse@123` |
+| Nurse | Pooja Sharma (Ward 2) | nurse2@dietportal.com | `Nurse@123` |
+| Nurse | Ananya Sen (Ward 3) | nurse3@dietportal.com | `Nurse@123` |
+| Nurse | Rekha Joshi (Ward 4) | nurse4@dietportal.com | `Nurse@123` |
+| Nurse | Sunita Rao (Wards 5–7) | nurse5@dietportal.com | `Nurse@123` |
+| Nurse | Deepa Pillai (Ward 6) | nurse6@dietportal.com | `Nurse@123` |
+| Nurse | Sneha Kulkarni (Ward 7) | nurse7@dietportal.com | `Nurse@123` |
+| Kitchen | Ramesh Babu | kitchen@dietportal.com | `Kitchen@123` |
+| Transport | Suresh Yadav | transport@dietportal.com | `Transport@123` |
+| Admin | Anil Sharma | admin@dietportal.com | `Admin@123` |
 
 * Each portal opens **only** for its own role (a route guard sends everybody else to a 403 page, and the API enforces the same with `[Authorize(Roles = …)]`).
 * 5 wrong passwords lock the account for 15 minutes.
@@ -166,11 +166,11 @@ Kitchen: Prepared ─▶ Dispatched (DispatchReport per ward, Food IDs) ─▶ T
 
 ## 5b. What is new in Release 2
 
-**Dietitian portal** (e.g. `kavya.reddy@nutricare.com`, `Dietitian@123`): Dashboard (Ward / Diet Type / Status filters, 3 count cards, status guide), Diet Planning
+**Dietitian portal** (e.g. `dietitian1@dietportal.com`, `Dietitian@123`): Dashboard (Ward / Diet Type / Status filters, 3 count cards, status guide), Diet Planning
 (patient picker → full nutritional assessment + menu plan with Food IDs from the catalogue → Preview → **Send to Nurse** / **Save Plan** →
 **Freeze & Send to Kitchen**; a declined chart can be revised and sent again), Status Track (all patients + per-patient tracker), Queries, History, Profile.
 
-**Nurse portal** (e.g. `divya.nair@nutricare.com`, `Nurse@123`): Dashboard (yet-to-confirm list), Confirmation (preview of the dietitian's chart → confirm with patient /
+**Nurse portal** (e.g. `nurse1@dietportal.com`, `Nurse@123`): Dashboard (yet-to-confirm list), Confirmation (preview of the dietitian's chart → confirm with patient /
 acknowledge NPO / raise a query that goes to the dietitian), Consumption Report (meal-time tabs → **Confirm receipt** of the delivered meal →
 Fully / Partially / Not consumed with a reason), Queries (Send to Doctor / Dietitian / Kitchen), History, Profile.
 
@@ -181,11 +181,11 @@ New API: `GET workflow/orders/{id}/chart` (Dietitian, Nurse) · `GET lookups/foo
 
 ## 5c. What is new in Release 3
 
-**Kitchen portal** (`ramesh.babu@nutricare.com`, `Kitchen@123`): Dashboard (meals prepared, food items to prepare per meal time), Meal Production
+**Kitchen portal** (`kitchen@dietportal.com`, `Kitchen@123`): Dashboard (meals prepared, food items to prepare per meal time), Meal Production
 (consolidated food items with Food IDs, cooking instructions, ward-wise quantities, tick every item → **Mark as prepared**), Queries (to Doctor / Dietitian / Nurse),
 Dispatch Report (per ward, **Send to Transport**, PDF / Excel download), History (prepared batches and how delivery went), Profile.
 
-**Transport portal** (`suresh.yadav@nutricare.com`, `Transport@123`): Dashboard (reports received, wards delivered / pending, per-ward **Mark delivered**,
+**Transport portal** (`transport@dietportal.com`, `Transport@123`): Dashboard (reports received, wards delivered / pending, per-ward **Mark delivered**,
 and which nurse signed for it), Dispatch Reports (all meal times, mark all delivered, PDF / Excel), History, Profile.
 
 New API: `GET workflow/production` and `GET workflow/batches?kind=kitchen|transport` (Kitchen, Transport). The nurse's "Confirm receipt" now stores *who* signed (`meal_trackings.ReceivedById`).

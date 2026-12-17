@@ -15,7 +15,7 @@ import { IconComponent } from '../../shared/icon.component';
         <img src="logo.png" alt="Trichy SRM Medical College Hospital & Research Centre" class="w-full max-w-xs mx-auto h-auto select-none" />
 
         <div class="text-center mt-6">
-          <h1 class="text-xl font-bold text-slate-900">Welcome to NutriCare</h1>
+          <h1 class="text-xl font-bold text-slate-900">Welcome</h1>
           <p class="text-sm text-slate-500 mt-1">Hospital diet management · sign in to continue</p>
         </div>
 
