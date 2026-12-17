@@ -35,6 +35,7 @@ public class AppDbContext : DbContext, IAppDbContext
     public DbSet<LabTestView> LabTestViews => Set<LabTestView>();
     public DbSet<SensoryRequest> SensoryRequests => Set<SensoryRequest>();
     public DbSet<SensoryObservation> SensoryObservations => Set<SensoryObservation>();
+    public DbSet<SensoryApproval> SensoryApprovals => Set<SensoryApproval>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -300,6 +301,14 @@ public class AppDbContext : DbContext, IAppDbContext
             e.Property(x => x.Observation).HasMaxLength(1000);
             e.HasOne(x => x.ObservedBy).WithMany().HasForeignKey(x => x.ObservedByUserId).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(x => new { x.Date, x.Slot, x.FoodCode, x.FoodName }).IsUnique();
+        });
+
+        b.Entity<SensoryApproval>(e =>
+        {
+            e.ToTable("sensory_approvals");
+            e.Property(x => x.Slot).HasConversion<string>().HasMaxLength(20);
+            e.HasOne(x => x.ApprovedBy).WithMany().HasForeignKey(x => x.ApprovedByUserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasIndex(x => new { x.Date, x.Slot }).IsUnique();
         });
 
         b.Entity<LabTestView>(e =>

@@ -17,7 +17,6 @@ public record ConfirmRequest(int OrderId, bool Accept, string? Reason = null);
 public record ConsumptionRequest(int MealId, ConsumptionResponse Response, string? Reason);
 public record CreateMealFeedbackRequest(int MealId, string Rating, string? Comment);
 public record MealFeedbackDto(int Id, int PatientId, int OrderId, int DayNumber, string MealSlot, string Rating, string? Comment, int SubmittedByNurseId, string SubmittedByNurseName, DateTime SubmittedAtUtc);
-public record KitchenFeedbackDto(DateOnly Date, int DayNumber, string MealSlot, string Ward, string Department, string Rating, string? Comment, DateTime SubmittedAtUtc);
 public record DispatchRequest(int WardId, List<int> MealIds);
 public record AcknowledgeDispatchRequest(List<int> DispatchReportIds);
 public record DeliverRequest(List<int> MealIds);
@@ -31,13 +30,13 @@ public record ProductionLineDto(
     int MealId, int OrderId, int PatientId, string Slot, string Ward, int WardId, string Department, string Stage,
     string FoodCode, string FoodName, decimal Quantity, string Unit, string Instruction,
     DateTime? PreparedAtUtc, DateTime? DispatchedAtUtc, DateTime? DeliveredAtUtc, DateTime? ReceivedAtUtc, string? ReceivedBy,
-    int? DispatchReportId, bool DispatchAcknowledged, string? AcknowledgedByName, DateTime? AcknowledgedAtUtc, bool IsRevised, bool ItemRevised = false);
+    int? DispatchReportId, bool DispatchAcknowledged, string? AcknowledgedByName, DateTime? AcknowledgedAtUtc, bool IsRevised, bool ItemRevised = false, string Mode = "Oral");
 
 public record KitchenHistoryFoodDto(string FoodCode, string FoodName, decimal Quantity, string Unit, string Instruction);
-public record KitchenHistoryRowDto(DateOnly Date, string Slot, DateTime? SentToTransportAtUtc, DateTime? AcknowledgedAtUtc, string? AcknowledgedByName, List<KitchenHistoryFoodDto> Foods);
+public record KitchenHistoryRowDto(DateOnly Date, string Slot, DateTime? PreparedAtUtc, DateTime? SensoryApprovedAtUtc, DateTime? SentToTransportAtUtc, DateTime? AcknowledgedAtUtc, string? AcknowledgedByName, List<KitchenHistoryFoodDto> Foods);
 
 public record BatchWardDto(string Department, string Ward, int Patients, DateTime? DeliveredAtUtc, DateTime? ReceivedAtUtc, string? ReceivedBy);
-public record BatchDto(DateOnly Date, string Slot, int Patients, DateTime? PreparedAtUtc, DateTime? DispatchedAtUtc, List<BatchWardDto> Wards);
+public record BatchDto(DateOnly Date, string Slot, int Patients, DateTime? PreparedAtUtc, DateTime? DispatchedAtUtc, DateTime? AcknowledgedAtUtc, decimal TotalQuantity, List<BatchWardDto> Wards);
 
 public record ChartItemDto(
     int DayNumber, string Slot, int? FoodItemId, string? FoodCode, string FoodName,
@@ -75,7 +74,6 @@ public interface IWorkflowService
     Task<List<MealFeedbackDto>> ListFeedbackAsync(CancellationToken ct);           // Nurse
     Task<MealFeedbackDto> SubmitFeedbackAsync(CreateMealFeedbackRequest req, CancellationToken ct); // Nurse
     Task<List<MealFeedbackDto>> PatientFeedbackAsync(int patientId, CancellationToken ct);          // Doctor / Dietitian
-    Task<List<KitchenFeedbackDto>> KitchenFeedbackAsync(CancellationToken ct);                      // Kitchen
 }
 
 public class WorkflowService : IWorkflowService
@@ -658,7 +656,7 @@ public class WorkflowService : IWorkflowService
                         (it.Instruction ?? "").Trim(),
                         m.PreparedAtUtc, m.DispatchedAtUtc, m.DeliveredAtUtc, m.ReceivedAtUtc, m.ReceivedBy?.FullName,
                         m.DispatchReportId, m.DispatchReport?.AcknowledgedAtUtc != null, m.DispatchReport?.AcknowledgedBy?.FullName, m.DispatchReport?.AcknowledgedAtUtc,
-                        m.IsRevised && m.Stage < MealStage.Dispatched, it.IsRevisedItem && m.IsRevised && m.Stage < MealStage.Dispatched));
+                        m.IsRevised && m.Stage < MealStage.Dispatched, it.IsRevisedItem && m.IsRevised && m.Stage < MealStage.Dispatched, o.Mode.ToString()));
         }
         return rows;
     }
@@ -668,6 +666,8 @@ public class WorkflowService : IWorkflowService
         var transport = string.Equals(kind, "transport", StringComparison.OrdinalIgnoreCase);
         var meals = await _db.MealTrackings
             .Include(m => m.ReceivedBy)
+            .Include(m => m.DispatchReport)
+            .Include(m => m.DietOrder).ThenInclude(o => o.PlanItems)
             .Include(m => m.DietOrder).ThenInclude(o => o.Patient).ThenInclude(p => p.Ward).ThenInclude(w => w.Department)
             .Where(m => transport ? m.DispatchedAtUtc != null : m.PreparedAtUtc != null).ToListAsync(ct);
 
@@ -679,13 +679,21 @@ public class WorkflowService : IWorkflowService
         return meals.Where(m => Ist(Key(m)) >= f && Ist(Key(m)) <= t2)
             .GroupBy(m => (Date: Ist(Key(m)), m.Slot))
             .OrderByDescending(g => g.Key.Date).ThenByDescending(g => g.Key.Slot)
-            .Select(g => new BatchDto(g.Key.Date, Labels.Slot(g.Key.Slot), g.Count(),
-                g.Min(x => x.PreparedAtUtc), g.Min(x => x.DispatchedAtUtc),
-                g.GroupBy(x => x.DietOrder.Patient.Ward).OrderBy(w => w.Key.Name)
-                 .Select(w => new BatchWardDto(w.Key.Department.Name, w.Key.Name, w.Count(),
-                     w.All(x => x.DeliveredAtUtc != null) ? w.Max(x => x.DeliveredAtUtc) : null,
-                     w.All(x => x.ReceivedAtUtc != null) ? w.Max(x => x.ReceivedAtUtc) : null,
-                     w.Select(x => x.ReceivedBy?.FullName).FirstOrDefault(n => n != null))).ToList()))
+            .Select(g =>
+            {
+                var reports = g.Select(m => m.DispatchReport).Where(r => r != null).Distinct().ToList();
+                var acked = reports.Where(r => r!.AcknowledgedAtUtc != null).OrderBy(r => r!.AcknowledgedAtUtc).ToList();
+                DateTime? ackAt = reports.Count > 0 && acked.Count == reports.Count ? acked.Last()!.AcknowledgedAtUtc : null;
+                var totalQty = g.SelectMany(x => x.DietOrder.PlanItems.Where(i => i.DayNumber == x.Day && i.Slot == x.Slot)).Sum(i => i.Quantity);
+                return new BatchDto(
+                    g.Key.Date, Labels.Slot(g.Key.Slot), g.Count(),
+                    g.Min(x => x.PreparedAtUtc), g.Min(x => x.DispatchedAtUtc), ackAt, totalQty,
+                    g.GroupBy(x => x.DietOrder.Patient.Ward).OrderBy(w => w.Key.Name)
+                     .Select(w => new BatchWardDto(w.Key.Department.Name, w.Key.Name, w.Count(),
+                         w.All(x => x.DeliveredAtUtc != null) ? w.Max(x => x.DeliveredAtUtc) : null,
+                         w.All(x => x.ReceivedAtUtc != null) ? w.Max(x => x.ReceivedAtUtc) : null,
+                         w.Select(x => x.ReceivedBy?.FullName).FirstOrDefault(n => n != null))).ToList());
+            })
             .ToList();
     }
 
@@ -699,6 +707,9 @@ public class WorkflowService : IWorkflowService
             .Where(m => m.PreparedAtUtc != null).ToListAsync(ct);
         var f = from ?? OrderRules.Today().AddDays(-30);
         var t2 = to ?? OrderRules.Today();
+        var approvals = await _db.SensoryApprovals
+            .Where(a => a.Date >= f && a.Date <= t2)
+            .ToDictionaryAsync(a => (a.Date, a.Slot), a => (DateTime?)a.ApprovedAtUtc, ct);
 
         var rows = new List<KitchenHistoryRowDto>();
         foreach (var g in meals.GroupBy(m => (Date: m.DietOrder.StartDate.AddDays(m.Day - 1), m.Slot))
@@ -711,7 +722,10 @@ public class WorkflowService : IWorkflowService
                 .Select(x => new KitchenHistoryFoodDto(x.Key.Code, x.Key.FoodName, x.Sum(i => i.Quantity), x.Key.Unit, x.Key.Instr)).ToList();
             var reports = g.Select(m => m.DispatchReport).Where(r => r != null).Distinct().ToList();
             var acked = reports.Where(r => r!.AcknowledgedAtUtc != null).OrderBy(r => r!.AcknowledgedAtUtc).ToList();
+            approvals.TryGetValue((g.Key.Date, g.Key.Slot), out var approvedAt);
             rows.Add(new KitchenHistoryRowDto(g.Key.Date, Labels.Slot(g.Key.Slot),
+                g.Where(m => m.PreparedAtUtc != null).Select(m => m.PreparedAtUtc).Min(),
+                approvedAt,
                 g.Where(m => m.DispatchedAtUtc != null).Select(m => m.DispatchedAtUtc).Min(),
                 reports.Count > 0 && acked.Count == reports.Count ? acked.Last()!.AcknowledgedAtUtc : null,
                 reports.Count > 0 && acked.Count == reports.Count ? acked.Last()!.AcknowledgedBy?.FullName : null,
@@ -733,12 +747,28 @@ public class WorkflowService : IWorkflowService
     // ───────── Kitchen ─────────
     public async Task PrepareAsync(List<int> mealIds, CancellationToken ct)
     {
+        var preparedOral = new List<MealTracking>();
         foreach (var m in await LoadMealsAsync(mealIds, ct))
         {
             if (m.Stage != MealStage.Pending) continue;
             m.Stage = MealStage.Prepared;
             m.PreparedAtUtc = DateTime.UtcNow;
+            if (m.DietOrder.Mode == FeedingMode.Oral) preparedOral.Add(m);
         }
+
+        foreach (var g in preparedOral.GroupBy(m => (Date: m.DietOrder.StartDate.AddDays(m.Day - 1), m.Slot)))
+        {
+            var approved = await _db.SensoryApprovals.AnyAsync(a => a.Date == g.Key.Date && a.Slot == g.Key.Slot, ct);
+            if (approved) continue;
+            var slotLabel = Labels.Slot(g.Key.Slot);
+            var body = $"Kitchen requested a sensory check for {slotLabel}.";
+            var todayUtc = DateTime.UtcNow.AddHours(5.5).Date.AddHours(-5.5);
+            var exists = await _db.Notifications.AnyAsync(n =>
+                n.Role == UserRole.Dietitian && n.Title == "Sensory check requested" && n.Body == body && !n.IsRead && n.CreatedAt >= todayUtc, ct);
+            if (!exists)
+                Notify.ToRole(_db, UserRole.Dietitian, "Sensory check requested", body, "info");
+        }
+
         await _db.SaveChangesAsync(ct);
     }
 
@@ -747,6 +777,13 @@ public class WorkflowService : IWorkflowService
         var meals = (await LoadMealsAsync(req.MealIds, ct)).Where(m => m.Stage == MealStage.Prepared).ToList();
         if (meals.Count == 0) throw new AppException("Only prepared meals can be dispatched.");
         if (meals.Any(m => m.DietOrder.Patient.WardId != req.WardId)) throw new AppException("All meals in a dispatch must belong to the same ward.");
+
+        foreach (var g in meals.Where(m => m.DietOrder.Mode == FeedingMode.Oral)
+            .GroupBy(m => (Date: m.DietOrder.StartDate.AddDays(m.Day - 1), m.Slot)))
+        {
+            if (!await _db.SensoryApprovals.AnyAsync(a => a.Date == g.Key.Date && a.Slot == g.Key.Slot, ct))
+                throw new AppException("Awaiting sensory approval for this meal.");
+        }
 
         var report = new DispatchReport { WardId = req.WardId, DispatchedById = _me.Id };
         _db.DispatchReports.Add(report);
@@ -928,24 +965,5 @@ public class WorkflowService : IWorkflowService
         return rows.Select(f => new MealFeedbackDto(
             f.Id, f.PatientId, f.OrderId, f.DayNumber, Labels.Slot(f.MealSlot),
             FormatFeedbackRating(f.Rating), f.Comment, f.SubmittedByNurseId, f.SubmittedByNurse.FullName, f.SubmittedAtUtc)).ToList();
-    }
-
-    public async Task<List<KitchenFeedbackDto>> KitchenFeedbackAsync(CancellationToken ct)
-    {
-        var rows = await _db.MealFeedbacks.AsNoTracking()
-            .Include(f => f.Patient).ThenInclude(p => p.Ward).ThenInclude(w => w.Department)
-            .Include(f => f.Order)
-            .OrderByDescending(f => f.SubmittedAtUtc)
-            .ToListAsync(ct);
-
-        return rows.Select(f => new KitchenFeedbackDto(
-            f.Order.StartDate.AddDays(f.DayNumber - 1),
-            f.DayNumber,
-            Labels.Slot(f.MealSlot),
-            f.Patient.Ward.Name,
-            f.Patient.Ward.Department.Name,
-            FormatFeedbackRating(f.Rating),
-            f.Comment,
-            f.SubmittedAtUtc)).ToList();
     }
 }

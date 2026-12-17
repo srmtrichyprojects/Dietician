@@ -3,7 +3,6 @@ import { forkJoin } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 import { errMsg } from '../../core/auth.interceptor';
 import { download, makePdf, makeXls } from '../../core/export';
-import { KitchenFeedback } from '../../core/models';
 import { LogisticsBase } from '../logistics/logistics-base';
 import { WardReport, stageAtLeast, wardReports } from '../logistics/production';
 import { SlotTabsComponent } from '../logistics/slot-tabs.component';
@@ -37,6 +36,13 @@ import { WardReportComponent } from '../logistics/ward-report.component';
             @if (hasRevised()) {
               <span class="chip bg-amber-50 text-amber-700 border-amber-200">Revised</span>
             }
+            @if (slotHasOral()) {
+              @if (slotSensoryApproved()) {
+                <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Sensory approved</span>
+              } @else {
+                <span class="chip bg-amber-50 text-amber-700 border-amber-200">Awaiting sensory approval</span>
+              }
+            }
           @if (dispatchedLines(slot()).length > 0) {
             @if (acknowledged(slot())) {
               <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Acknowledged by Transport team</span>
@@ -44,12 +50,12 @@ import { WardReportComponent } from '../logistics/ward-report.component';
               <span class="chip bg-amber-50 text-amber-700 border-amber-200">Awaiting acknowledgement</span>
             }
           }
-          <button type="button" class="btn-primary" [disabled]="!canSend() || busy()" (click)="confirm.set(true)">{{ canSend() ? 'Send to Transport' : 'Sent to transport' }}</button>
+          <button type="button" class="btn-primary" [disabled]="!hasTodo() || awaitingSensory() || busy()" [title]="awaitingSensory() ? 'Awaiting sensory approval for this meal.' : ''" (click)="confirm.set(true)">{{ hasTodo() ? 'Send to Transport' : 'Sent to transport' }}</button>
         </div>
         }
       </div>
       @if (error()) { <p class="px-6 py-2 text-sm text-red-600">{{ error() }}</p> }
-      <app-ward-report [rows]="preparedWards()" [showFeedback]="true" [feedbacksByWard]="wardFeedbacks()" [empty]="loaded() ? 'No wards have a ' + slot() + ' meal today.' : 'Loading…'" />
+      <app-ward-report [rows]="preparedWards()" [empty]="loaded() ? 'No wards have a ' + slot() + ' meal today.' : 'Loading…'" />
     </div>
     @if (toast()) { <p class="text-sm text-emerald-700 bg-emerald-50 border border-emerald-100 rounded-xl px-3 py-2 w-fit">{{ toast() }}</p> }
   </div>
@@ -70,28 +76,21 @@ import { WardReportComponent } from '../logistics/ward-report.component';
 export class DispatchComponent extends LogisticsBase {
   private auth = inject(AuthService);
   confirm = signal(false);
-  kitchenFeedbacks = signal<KitchenFeedback[]>([]);
+  private approvedSlots = signal<string[]>([]);
 
   override load() {
     super.load();
-    this.api.kitchenFeedback().subscribe({ next: f => this.kitchenFeedbacks.set(f), error: () => {} });
+    this.api.sensory().subscribe({ next: d => this.approvedSlots.set(d.meals.filter(m => m.approved).map(m => m.slot)), error: () => {} });
   }
-
-  wardFeedbacks = computed<Record<string, KitchenFeedback[]>>(() => {
-    const todayIst = new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
-    const s = this.slot();
-    const map: Record<string, KitchenFeedback[]> = {};
-    for (const fb of this.kitchenFeedbacks()) {
-      if (fb.date !== todayIst || fb.mealSlot !== s) continue;
-      (map[fb.ward] ??= []).push(fb);
-    }
-    return map;
-  });
 
   preparedWards = computed(() => wardReports(this.slotLines().filter(l => stageAtLeast(l, 'Prepared'))));
   hasPrepared = computed(() => this.preparedWards().length > 0);
   todoWards = computed(() => this.preparedWards().filter(w => w.preparedOnly.length > 0));
-  canSend = computed(() => this.todoWards().length > 0);
+  slotHasOral = computed(() => this.slotLines().some(l => stageAtLeast(l, 'Prepared') && l.mode === 'Oral'));
+  slotSensoryApproved = computed(() => this.approvedSlots().includes(this.slot()));
+  hasTodo = computed(() => this.todoWards().length > 0);
+  awaitingSensory = computed(() => this.hasTodo() && this.slotHasOral() && !this.slotSensoryApproved());
+  canSend = computed(() => this.hasTodo() && !this.awaitingSensory());
   hasRevised = computed(() => this.preparedWards().some(w => w.revised));
   prepAt = computed(() => this.firstTime(this.slot(), 'preparedAtUtc'));
   sentAt = computed(() => this.firstTime(this.slot(), 'dispatchedAtUtc'));

@@ -7,7 +7,7 @@ import { ConfirmService } from '../core/confirm.service';
 import { dateTimeOf } from '../core/util';
 import { IconComponent } from './icon.component';
 
-export interface NavItem { label: string; path: string; icon: string; badge?: 'queries'; }
+export interface NavItem { label: string; path: string; icon: string; badge?: 'queries' | 'sensory'; }
 
 /**
  * Layout used by every portal: hospital logo at the top of the sidebar, navigation,
@@ -44,13 +44,14 @@ export interface NavItem { label: string; path: string; icon: string; badge?: 'q
              class="relative flex items-center rounded-xl text-sm font-medium transition-all"
              [class]="(collapsed() ? 'justify-center px-2 py-2.5 ' : 'gap-3 px-3 py-2.5 ') + (rla.isActive ? 'bg-emerald-600 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100')">
             <app-icon [name]="n.icon" class="shrink-0" />
+            @let b = badgeCount(n.badge);
             @if (!collapsed()) {
               <span class="flex-1 truncate">{{ n.label }}</span>
-              @if (n.badge === 'queries' && poll.feed().pendingQueries > 0) {
+              @if (b > 0) {
                 <span class="text-[11px] font-semibold px-1.5 py-0.5 rounded-full"
-                      [class]="rla.isActive ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-700'">{{ poll.feed().pendingQueries }}</span>
+                      [class]="rla.isActive ? 'bg-white/25 text-white' : 'bg-amber-100 text-amber-700'">{{ b }}</span>
               }
-            } @else if (n.badge === 'queries' && poll.feed().pendingQueries > 0) {
+            } @else if (b > 0) {
               <span class="absolute top-1.5 right-2.5 w-2 h-2 rounded-full bg-amber-400"></span>
             }
           </a>
@@ -193,6 +194,12 @@ export class PortalShellComponent implements OnInit, OnDestroy {
   when = dateTimeOf;
 
   overflowActive() { return this.nav().slice(4).some(n => this.router.url.startsWith(n.path)); }
+
+  badgeCount(badge?: 'queries' | 'sensory'): number {
+    if (badge === 'queries') return this.poll.feed().pendingQueries;
+    if (badge === 'sensory') return this.poll.feed().pendingSensory;
+    return 0;
+  }
 
   profilePath = computed(() => this.nav().find(n => n.icon === 'profile')?.path ?? `/${(this.user()?.role ?? '').toLowerCase()}/profile`);
 

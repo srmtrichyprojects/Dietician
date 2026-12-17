@@ -2,10 +2,12 @@ using Microsoft.EntityFrameworkCore;
 using NutriCare.Application.Common;
 using NutriCare.Application.Queries;
 
+using NutriCare.Domain.Enums;
+
 namespace NutriCare.Application.Notifications;
 
 public record NotificationDto(int Id, string Title, string Body, string Kind, int? RefId, bool IsRead, DateTime CreatedAtUtc);
-public record NotificationFeedDto(int Unread, int PendingQueries, List<NotificationDto> Items);
+public record NotificationFeedDto(int Unread, int PendingQueries, int PendingSensory, List<NotificationDto> Items);
 
 public interface INotificationService
 {
@@ -41,7 +43,32 @@ public class NotificationService : INotificationService
             .Select(n => new NotificationDto(n.Id, n.Title, n.Body, n.Kind, n.RefId, n.IsRead, n.CreatedAt)).ToListAsync(ct);
         // number of chats waiting for this user's reply (shown as the badge on "Queries")
         var pending = (await QueryRules.InboxAsync(_db, _me, true, ct)).Count;
-        return new NotificationFeedDto(unread, pending, items);
+        // Dietitian only: number of today's (IST) prepared Oral meal slots awaiting dietitian approval
+        var pendingSensory = 0;
+        if (_me.Role == UserRole.Dietitian)
+        {
+            var today = OrderRules.Today();
+            var preparedOral = await _db.MealTrackings
+                .Include(m => m.DietOrder).ThenInclude(o => o.PlanItems)
+                .Where(m => m.DietOrder.Mode == FeedingMode.Oral && m.Stage >= MealStage.Prepared && (m.DietOrder.IsActive || m.PreparedAtUtc != null))
+                .ToListAsync(ct);
+            var preparedSlots = preparedOral
+                .Where(m => m.DietOrder.StartDate.AddDays(m.Day - 1) == today
+                    && m.DietOrder.PlanItems.Any(i => i.DayNumber == m.Day && i.Slot == m.Slot))
+                .Select(m => m.Slot)
+                .Distinct()
+                .ToList();
+            if (preparedSlots.Count > 0)
+            {
+                var approvedSlots = await _db.SensoryApprovals
+                    .Where(a => a.Date == today)
+                    .Select(a => a.Slot)
+                    .Distinct()
+                    .ToListAsync(ct);
+                pendingSensory = preparedSlots.Count(s => !approvedSlots.Contains(s));
+            }
+        }
+        return new NotificationFeedDto(unread, pending, pendingSensory, items);
     }
 
     public async Task MarkReadAsync(int id, CancellationToken ct)

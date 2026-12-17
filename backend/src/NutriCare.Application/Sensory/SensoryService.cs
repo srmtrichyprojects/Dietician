@@ -6,17 +6,17 @@ using NutriCare.Domain.Enums;
 namespace NutriCare.Application.Sensory;
 
 public record SensoryFoodDto(int SNo, string FoodCode, string FoodName, string Observation);
-public record SensoryMealDto(string SlotKey, string Slot, bool Requested, DateTime? RequestedAtUtc, List<SensoryFoodDto> Foods);
+public record SensoryMealDto(string SlotKey, string Slot, bool KitchenPrepared, bool Approved, DateTime? ApprovedAtUtc, List<SensoryFoodDto> Foods);
 public record SensoryDayDto(DateOnly Date, bool Editable, string? ObservedBy, List<SensoryMealDto> Meals);
 public record SensoryFoodInput(string FoodCode, string FoodName, string? Observation);
 public record SaveSensoryRequest(MealSlot Slot, List<SensoryFoodInput> Items);
-public record RequestSensoryRequest(MealSlot Slot);
+public record ApproveSensoryRequest(MealSlot Slot);
 
 public interface ISensoryService
 {
-    Task<SensoryDayDto> GetAsync(DateOnly? date, CancellationToken ct);              // Dietitian: every meal; Kitchen: requested meals only
+    Task<SensoryDayDto> GetAsync(DateOnly? date, CancellationToken ct);              // Dietitian: all Oral meal slots; Kitchen: prepared Oral slots only
     Task SaveAsync(SaveSensoryRequest req, CancellationToken ct);                    // Dietitian: today only (until the day ends, IST)
-    Task RequestAsync(RequestSensoryRequest req, CancellationToken ct);              // Kitchen: ask for a sensory check of today's meal
+    Task ApproveAsync(ApproveSensoryRequest req, CancellationToken ct);              // Dietitian: approve prepared Oral meal slot for dispatch today
 }
 
 public class SensoryService : ISensoryService
@@ -31,31 +31,36 @@ public class SensoryService : ISensoryService
         var d = date ?? today;
         var kitchen = _me.Role == UserRole.Kitchen;
 
-        // foods of every meal served on that date (de-duplicated across patients)
-        var meals = await _db.MealTrackings
+        // Oral meals scheduled on that date (Parenteral/Enteral excluded from sensory)
+        var meals = (await _db.MealTrackings
             .Include(m => m.DietOrder).ThenInclude(o => o.PlanItems).ThenInclude(i => i.FoodItem)
-            .Where(m => m.DietOrder.Mode == FeedingMode.Oral && (m.DietOrder.IsActive || m.PreparedAtUtc != null)).ToListAsync(ct);
-        var foodsBySlot = meals
+            .Where(m => m.DietOrder.Mode == FeedingMode.Oral && (m.DietOrder.IsActive || m.PreparedAtUtc != null))
+            .ToListAsync(ct))
             .Where(m => m.DietOrder.StartDate.AddDays(m.Day - 1) == d)
-            .GroupBy(m => m.Slot)
-            .ToDictionary(g => g.Key, g => g
-                .SelectMany(m => m.DietOrder.PlanItems.Where(i => i.DayNumber == m.Day && i.Slot == m.Slot))
-                .Select(i => (Code: !string.IsNullOrEmpty(i.FoodCode) ? i.FoodCode : (i.FoodItem?.Code ?? "-"), Name: i.FoodName))
-                .Distinct().OrderBy(x => x.Code).ThenBy(x => x.Name).ToList());
+            .ToList();
 
-        var requests = await _db.SensoryRequests.Where(r => r.Date == d).ToListAsync(ct);
+        var approvals = await _db.SensoryApprovals.Where(a => a.Date == d).ToListAsync(ct);
         var obs = await _db.SensoryObservations.Include(o => o.ObservedBy).Where(o => o.Date == d).ToListAsync(ct);
 
         var result = new List<SensoryMealDto>();
         foreach (var slot in Enum.GetValues<MealSlot>().OrderBy(s => (int)s))
         {
-            var req = requests.FirstOrDefault(r => r.Slot == slot);
-            if (kitchen && req == null) continue;
-            if (!foodsBySlot.TryGetValue(slot, out var foods)) foods = new();
-            if (foods.Count == 0 && req == null) continue;
-            var rows = foods.Select((f, i) => new SensoryFoodDto(i + 1, f.Code, f.Name,
-                obs.FirstOrDefault(o => o.Slot == slot && o.FoodCode == f.Code && o.FoodName == f.Name)?.Observation ?? "")).ToList();
-            result.Add(new SensoryMealDto(slot.ToString(), Labels.Slot(slot), req != null, req?.RequestedAtUtc, rows));
+            var slotMeals = meals.Where(m => m.Slot == slot).ToList();
+            var foods = slotMeals
+                .SelectMany(m => m.DietOrder.PlanItems.Where(i => i.DayNumber == m.Day && i.Slot == m.Slot))
+                .Select(i => (Code: !string.IsNullOrEmpty(i.FoodCode) ? i.FoodCode : (i.FoodItem?.Code ?? "-"), Name: i.FoodName))
+                .Distinct().OrderBy(x => x.Code).ThenBy(x => x.Name).ToList();
+            if (foods.Count == 0) continue;
+
+            var kitchenPrepared = slotMeals.Any(m => m.Stage >= MealStage.Prepared);
+            if (kitchen && !kitchenPrepared) continue;
+
+            var approval = approvals.FirstOrDefault(a => a.Slot == slot);
+            var rows = !kitchen && !kitchenPrepared
+                ? new List<SensoryFoodDto>()
+                : foods.Select((f, i) => new SensoryFoodDto(i + 1, f.Code, f.Name,
+                    obs.FirstOrDefault(o => o.Slot == slot && o.FoodCode == f.Code && o.FoodName == f.Name)?.Observation ?? "")).ToList();
+            result.Add(new SensoryMealDto(slot.ToString(), Labels.Slot(slot), kitchenPrepared, approval != null, approval?.ApprovedAtUtc, rows));
         }
         var by = obs.OrderByDescending(o => o.ObservedAtUtc).FirstOrDefault()?.ObservedBy?.FullName;
         return new SensoryDayDto(d, d == today, by, result);
@@ -66,6 +71,8 @@ public class SensoryService : ISensoryService
         var d = OrderRules.Today();     // observations can be given only until the day ends (IST)
         var allowed = (await GetAsync(d, ct)).Meals.FirstOrDefault(m => m.SlotKey == req.Slot.ToString())
             ?? throw new AppException("There are no foods for this meal today.");
+        if (!allowed.KitchenPrepared)
+            throw new AppException("The Kitchen has not marked this meal as prepared yet.");
         var valid = allowed.Foods.Select(f => (f.FoodCode, f.FoodName)).ToHashSet();
         var existing = await _db.SensoryObservations.Where(o => o.Date == d && o.Slot == req.Slot).ToListAsync(ct);
         foreach (var it in req.Items)
@@ -84,20 +91,27 @@ public class SensoryService : ISensoryService
         await _db.SaveChangesAsync(ct);
     }
 
-    public async Task RequestAsync(RequestSensoryRequest req, CancellationToken ct)
+    public async Task ApproveAsync(ApproveSensoryRequest req, CancellationToken ct)
     {
         var d = OrderRules.Today();
-        var meals = await _db.MealTrackings
+        var slotMeals = (await _db.MealTrackings
             .Include(m => m.DietOrder).ThenInclude(o => o.PlanItems)
             .Where(m => m.DietOrder.Mode == FeedingMode.Oral && m.Slot == req.Slot && (m.DietOrder.IsActive || m.PreparedAtUtc != null))
-            .ToListAsync(ct);
-        var hasFoods = meals.Any(m => m.DietOrder.StartDate.AddDays(m.Day - 1) == d
-            && m.DietOrder.PlanItems.Any(i => i.DayNumber == m.Day && i.Slot == m.Slot));
-        if (!hasFoods)
-            throw new AppException($"There are no foods for {Labels.Slot(req.Slot)} today.");
-        if (await _db.SensoryRequests.AnyAsync(r => r.Date == d && r.Slot == req.Slot, ct)) return;
-        _db.SensoryRequests.Add(new SensoryRequest { Date = d, Slot = req.Slot, RequestedByUserId = _me.Id });
-        _db.Notifications.Add(new Notification { Role = UserRole.Dietitian, Title = "Sensory check requested", Body = $"Kitchen requested a sensory check for {Labels.Slot(req.Slot)}.", Kind = "info" });
+            .ToListAsync(ct))
+            .Where(m => m.DietOrder.StartDate.AddDays(m.Day - 1) == d)
+            .ToList();
+
+        var hasOralFoods = slotMeals.Any(m => m.DietOrder.PlanItems.Any(i => i.DayNumber == m.Day && i.Slot == m.Slot));
+        if (!hasOralFoods)
+            throw new AppException($"There are no oral foods for {Labels.Slot(req.Slot)} today.");
+
+        if (!slotMeals.Any(m => m.Stage >= MealStage.Prepared))
+            throw new AppException($"Kitchen has not marked {Labels.Slot(req.Slot)} as prepared yet.");
+
+        if (await _db.SensoryApprovals.AnyAsync(a => a.Date == d && a.Slot == req.Slot, ct))
+            return;
+
+        _db.SensoryApprovals.Add(new SensoryApproval { Date = d, Slot = req.Slot, ApprovedByUserId = _me.Id });
         await _db.SaveChangesAsync(ct);
     }
 }

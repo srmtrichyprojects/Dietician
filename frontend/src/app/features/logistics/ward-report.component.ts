@@ -1,7 +1,6 @@
 import { Component, input, output } from '@angular/core';
 import { fmtQty } from '../../core/export';
-import { KitchenFeedback } from '../../core/models';
-import { feedbackRatingClass, timeOf } from '../../core/util';
+import { timeOf } from '../../core/util';
 import { WardReport } from './production';
 
 /** Dispatch report table: bulk food for each department / ward (Kitchen view, and the Transport team's delivery list). */
@@ -22,15 +21,6 @@ import { WardReport } from './production';
             <td class="px-4 py-3.5 font-mono text-xs text-slate-600 whitespace-nowrap">@for (i of w.items; track i.id + i.item + i.unit) { <div>{{ i.id }}</div> }</td>
             <td class="px-4 py-3.5 text-sm text-slate-700 min-w-[320px]">
               @for (i of w.items; track i.id + i.item + i.unit) { <div>{{ i.item }} × {{ fmt(i.qty) }}</div> }
-              @if (showFeedback()) {
-                @for (fb of feedbacksFor(w.ward); track $index) {
-                  <div class="mt-2 pt-2 border-t border-slate-100 flex items-center gap-2 flex-wrap text-xs">
-                    <span class="text-slate-400 font-medium">Feedback · {{ fb.ward }} · {{ fb.mealSlot }}:</span>
-                    <span class="chip text-[11px]" [class]="fbChip(fb.rating)">{{ fb.rating }}</span>
-                    @if (fb.comment) { <span class="text-slate-600">{{ fb.comment }}</span> }
-                  </div>
-                }
-              }
             </td>
             <td class="px-4 py-3.5 whitespace-nowrap">
               @if (w.deliveredAtUtc) { <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Delivered {{ time(w.deliveredAtUtc) }}</span> }
@@ -61,9 +51,6 @@ export class WardReportComponent {
   deliverDisabled = input(false);
   deliverHint = input('');
   busy = input(false);
-  showFeedback = input(false);
-  feedbacksByWard = input<Record<string, KitchenFeedback[]>>({});
   deliver = output<WardReport>();
-  fmt = fmtQty; time = timeOf; fbChip = feedbackRatingClass;
-  feedbacksFor = (ward: string) => this.feedbacksByWard()[ward] ?? [];
+  fmt = fmtQty; time = timeOf;
 }

@@ -57,9 +57,6 @@ public class WorkflowController : ControllerBase
     [HttpGet("patients/{patientId:int}/feedback"), Authorize(Roles = nameof(UserRole.Doctor) + "," + nameof(UserRole.Dietitian))]
     public async Task<List<MealFeedbackDto>> PatientFeedback(int patientId, CancellationToken ct) => await _svc.PatientFeedbackAsync(patientId, ct);
 
-    [HttpGet("kitchen/feedback"), Authorize(Roles = nameof(UserRole.Kitchen))]
-    public async Task<List<KitchenFeedbackDto>> KitchenFeedback(CancellationToken ct) => await _svc.KitchenFeedbackAsync(ct);
-
     // Boards (today's meals) for nurse / kitchen / transport / dietitian
     [HttpGet("meals")]
     public async Task<List<MealRowDto>> Meals([FromQuery] string? stage, CancellationToken ct) => await _svc.MealsAsync(stage, ct);

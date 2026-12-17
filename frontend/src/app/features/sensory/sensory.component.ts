@@ -21,7 +21,7 @@ import { SlotTabsComponent } from '../logistics/slot-tabs.component';
     <div class="flex items-center justify-between gap-4 flex-wrap">
       <div>
         <h1 class="text-2xl font-bold text-slate-900">Sensory</h1>
-        <p class="text-sm text-slate-500 mt-0.5">{{ isKitchen() ? 'Meals you requested a sensory check for, with the dietitian’s observations' : 'Record your sensory observation for every food of a meal before the day ends' }}</p>
+        <p class="text-sm text-slate-500 mt-0.5">{{ isKitchen() ? 'Prepared meals with the dietitian’s observations' : 'Record your sensory observation for every food of a meal before the day ends' }}</p>
       </div>
       <label class="flex flex-col gap-1"><span class="text-xs font-semibold text-slate-400">Date</span>
         <input class="input" type="date" name="date" [ngModel]="date()" (ngModelChange)="date.set($event); load()" /></label>
@@ -29,49 +29,65 @@ import { SlotTabsComponent } from '../logistics/slot-tabs.component';
 
     <div class="card overflow-hidden">
       @if (meals().length > 0) {
-        <app-slot-tabs [slots]="slots()" [(value)]="slot" [marks]="marks()" markTitle="Kitchen requested a sensory check" />
+        <app-slot-tabs [slots]="slots()" [(value)]="slot" [marks]="marks()" markTitle="Kitchen prepared – awaiting sensory approval" />
         @if (cur(); as m) {
           <div class="px-6 py-4 flex items-center justify-between gap-3 flex-wrap border-b border-slate-100">
             <div class="flex items-center gap-2 flex-wrap">
               <span class="font-semibold text-slate-800">{{ m.slot }}</span>
-              @if (m.requested) { <span class="chip bg-amber-50 text-amber-700 border-amber-200">Sensory requested{{ m.requestedAtUtc ? ' · ' + stamp(m.requestedAtUtc) : '' }}</span> }
-              @if (!isKitchen() && !day()?.editable) { <span class="chip bg-slate-100 text-slate-500 border-slate-200">Locked – the day has ended</span> }
-              @if (!isKitchen() && day()?.editable) { <span class="text-xs text-slate-400">You can add or change observations until 11:59 PM today</span> }
+              @if (isKitchen()) {
+                @if (m.approved) { <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Sensory approved</span> }
+                @else { <span class="chip bg-amber-50 text-amber-700 border-amber-200">Awaiting sensory approval</span> }
+              } @else if (!m.kitchenPrepared) {
+                <span class="chip bg-slate-100 text-slate-600 border-slate-200">Kitchen not prepared yet</span>
+              } @else {
+                @if (m.approved) { <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Approved</span> }
+                @else { <span class="chip bg-amber-50 text-amber-700 border-amber-200">Sensory requested - awaiting your approval</span> }
+                @if (!day()?.editable) { <span class="chip bg-slate-100 text-slate-500 border-slate-200">Locked – the day has ended</span> }
+                @if (day()?.editable) { <span class="text-xs text-slate-400">You can add or change observations until 11:59 PM today</span> }
+              }
             </div>
-            @if (!isKitchen() && day()?.editable) {
-              <button type="button" class="btn-primary" [disabled]="busy()" (click)="save(m)">Save</button>
+            @if (!isKitchen() && m.kitchenPrepared && day()?.editable) {
+              <div class="flex items-center gap-2">
+                <button type="button" class="btn-outline" [disabled]="busy()" (click)="save(m)">Save</button>
+                <button type="button" class="btn-primary" [disabled]="busy() || m.approved"
+                  (click)="approve(m)">{{ m.approved ? 'Approved' : 'Approve' }}</button>
+              </div>
             }
           </div>
           @if (error()) { <p class="px-6 py-2 text-sm text-red-600">{{ error() }}</p> }
           @if (notice()) { <p class="px-6 py-2 text-sm text-emerald-700">{{ notice() }}</p> }
-          <div class="overflow-x-auto">
-            <table class="w-full">
-              <thead><tr class="bg-slate-50 border-b border-slate-200">
-                <th class="th w-16">S.NO</th><th class="th">Food ID</th><th class="th">Name</th><th class="th">Observation</th>
-              </tr></thead>
-              <tbody class="divide-y divide-slate-100">
-                @for (f of m.foods; track f.sNo) {
-                  <tr class="align-top">
-                    <td class="px-4 py-3.5 text-sm text-slate-600">{{ f.sNo }}</td>
-                    <td class="px-4 py-3.5 font-mono text-xs text-slate-600 whitespace-nowrap">{{ f.foodCode }}</td>
-                    <td class="px-4 py-3.5 text-sm font-semibold text-slate-800">{{ f.foodName }}</td>
-                    <td class="px-4 py-3 min-w-[260px]">
-                      @if (!isKitchen() && day()?.editable) {
-                        <textarea class="input w-full" rows="2" maxlength="1000" [name]="'o' + f.sNo" [(ngModel)]="f.observation" (ngModelChange)="dirty.add(m.slotKey)" placeholder="Taste, smell, texture, appearance…"></textarea>
-                      } @else {
-                        <span class="text-sm text-slate-700 whitespace-pre-line">{{ f.observation || '-' }}</span>
-                      }
-                    </td>
-                  </tr>
-                } @empty {
-                  <tr><td colspan="4" class="py-10 text-center text-sm text-slate-400">No food items for this meal.</td></tr>
-                }
-              </tbody>
-            </table>
-          </div>
+          @if (!isKitchen() && !m.kitchenPrepared) {
+            <p class="px-6 py-12 text-center text-sm text-slate-400">The Kitchen has not marked this meal as prepared yet. Food items will appear here once it is prepared.</p>
+          } @else {
+            <div class="overflow-x-auto">
+              <table class="w-full">
+                <thead><tr class="bg-slate-50 border-b border-slate-200">
+                  <th class="th w-16">S.NO</th><th class="th">Food ID</th><th class="th">Name</th><th class="th">Observation</th>
+                </tr></thead>
+                <tbody class="divide-y divide-slate-100">
+                  @for (f of m.foods; track f.sNo) {
+                    <tr class="align-top">
+                      <td class="px-4 py-3.5 text-sm text-slate-600">{{ f.sNo }}</td>
+                      <td class="px-4 py-3.5 font-mono text-xs text-slate-600 whitespace-nowrap">{{ f.foodCode }}</td>
+                      <td class="px-4 py-3.5 text-sm font-semibold text-slate-800">{{ f.foodName }}</td>
+                      <td class="px-4 py-3 min-w-[260px]">
+                        @if (!isKitchen() && day()?.editable) {
+                          <textarea class="input w-full" rows="2" maxlength="1000" [name]="'o' + f.sNo" [(ngModel)]="f.observation" (ngModelChange)="dirty.add(m.slotKey)" placeholder="Taste, smell, texture, appearance…"></textarea>
+                        } @else {
+                          <span class="text-sm text-slate-700 whitespace-pre-line">{{ f.observation || '-' }}</span>
+                        }
+                      </td>
+                    </tr>
+                  } @empty {
+                    <tr><td colspan="4" class="py-10 text-center text-sm text-slate-400">No food items for this meal.</td></tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
         }
       } @else {
-        <p class="px-5 py-12 text-center text-sm text-slate-400">{{ !loaded() ? 'Loading…' : isKitchen() ? 'No sensory check requested for this date.' : 'No meals for this date.' }}</p>
+        <p class="px-5 py-12 text-center text-sm text-slate-400">{{ !loaded() ? 'Loading…' : isKitchen() ? 'No prepared meals for sensory check on this date.' : 'No meals for this date.' }}</p>
       }
     </div>
   </div>`
@@ -92,7 +108,7 @@ export class SensoryComponent {
   day = computed(() => this.data());
   meals = computed<SensoryMeal[]>(() => this.data()?.meals ?? []);
   slots = computed(() => this.meals().map(m => m.slot));
-  marks = computed(() => Object.fromEntries(this.meals().map(m => [m.slot, m.requested && !this.isKitchen()])));
+  marks = computed(() => Object.fromEntries(this.meals().map(m => [m.slot, m.kitchenPrepared && !m.approved && !this.isKitchen()])));
   cur = computed(() => this.meals().find(m => m.slot === this.slot()) ?? this.meals()[0] ?? null);
 
   constructor() {
@@ -119,7 +135,22 @@ export class SensoryComponent {
   save(m: SensoryMeal) {
     this.busy.set(true); this.error.set(''); this.notice.set('');
     this.api.saveSensory(m.slotKey, m.foods.map(f => ({ foodCode: f.foodCode, foodName: f.foodName, observation: f.observation }))).subscribe({
-      next: () => { this.busy.set(false); this.notice.set(`${m.slot} observations saved.`); this.dirty.delete(m.slotKey); this.load(); },
+      next: () => { this.busy.set(false); this.notice.set(`${m.slot} observations saved.`); this.dirty.delete(m.slotKey); this.load(); this.poll.refreshNow(); },
+      error: e => { this.busy.set(false); this.error.set(errMsg(e)); }
+    });
+  }
+
+  approve(m: SensoryMeal) {
+    if (!m.kitchenPrepared || m.approved) return;
+    this.busy.set(true); this.error.set(''); this.notice.set('');
+    this.api.approveSensory(m.slotKey).subscribe({
+      next: () => {
+        this.busy.set(false);
+        this.notice.set(`${m.slot} sensory approved.`);
+        this.data.update(d => d ? { ...d, meals: d.meals.map(x => x.slotKey === m.slotKey ? { ...x, approved: true } : x) } : d);
+        this.load();
+        this.poll.refreshNow();
+      },
       error: e => { this.busy.set(false); this.error.set(errMsg(e)); }
     });
   }

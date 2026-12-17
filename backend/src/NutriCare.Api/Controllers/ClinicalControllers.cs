@@ -188,6 +188,6 @@ public class SensoryController : ControllerBase
     [HttpPost("observations"), Authorize(Roles = nameof(UserRole.Dietitian))]
     public async Task<IActionResult> Save(SaveSensoryRequest req, CancellationToken ct) { await _svc.SaveAsync(req, ct); return NoContent(); }
 
-    [HttpPost("request"), Authorize(Roles = nameof(UserRole.Kitchen))]
-    public async Task<IActionResult> Request(RequestSensoryRequest req, CancellationToken ct) { await _svc.RequestAsync(req, ct); return NoContent(); }
+    [HttpPost("approve"), Authorize(Roles = nameof(UserRole.Dietitian))]
+    public async Task<IActionResult> Approve(ApproveSensoryRequest req, CancellationToken ct) { await _svc.ApproveAsync(req, ct); return NoContent(); }
 }

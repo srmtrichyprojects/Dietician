@@ -1,7 +1,6 @@
 import { Component, computed, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { errMsg } from '../../core/auth.interceptor';
-import { slotKey } from '../../core/util';
 import { IconComponent } from '../../shared/icon.component';
 import { LogisticsBase } from '../logistics/logistics-base';
 import { consolidate, stageAtLeast } from '../logistics/production';
@@ -21,17 +20,21 @@ import { SlotTabsComponent } from '../logistics/slot-tabs.component';
       <app-slot-tabs [slots]="slots()" [(value)]="slot" [marks]="pendingMarks()" markTitle="Not prepared yet" />
 
       <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between gap-4 flex-wrap">
-        <div class="flex items-center gap-6 text-sm">
+        <div class="flex items-center gap-6 text-sm flex-wrap">
           <div><p class="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">Serving time</p><p class="font-semibold text-slate-800 tabular-nums">{{ mealTime(slot()) }}</p></div>
-          <div><p class="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">Patients</p><p class="font-semibold text-slate-800">{{ patientsN() }}</p></div>
           <div><p class="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">Food items</p><p class="font-semibold text-slate-800">{{ all().length }}</p></div>
-          <div><p class="text-[11px] font-semibold text-slate-400 uppercase tracking-wide">Wards</p><p class="font-semibold text-slate-800">{{ wards().length }}</p></div>
           @if (slotHasRevised()) { <span class="chip bg-amber-50 text-amber-700 border-amber-200">Revised</span> }
         </div>
         <div class="flex items-center gap-3 flex-wrap">
-          <button type="button" class="btn-outline" [disabled]="slotMeals().length === 0 || sensoryRequested() || busy()" (click)="requestSensory()">{{ sensoryRequested() ? 'Sensory requested' : 'Request sensory' }}</button>
           @if (isPrepared()) {
             <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Prepared at {{ firstPrepared() ? time(firstPrepared()!) : '' }}</span>
+            @if (slotHasOral()) {
+              @if (sensoryApproved()) {
+                <span class="chip bg-emerald-50 text-emerald-700 border-emerald-200">Sensory approved</span>
+              } @else {
+                <span class="chip bg-amber-50 text-amber-700 border-amber-200">Awaiting sensory approval</span>
+              }
+            }
             <button type="button" class="btn-primary" disabled>Prepared</button>
           } @else {
             <button type="button" class="btn-primary" [disabled]="slotMeals().length === 0 || !allTicked()" [title]="allTicked() ? '' : 'Tick every food item as prepared first'" (click)="confirm.set(true)">Mark as prepared</button>
@@ -98,24 +101,17 @@ export class ProductionComponent extends LogisticsBase {
   confirm = signal(false);
   private checked = signal<Record<string, string[]>>({});
 
-  constructor() { super(); this.loadSensory(); }
+  private approvedSlots = signal<string[]>([]);
+  slotHasOral = computed(() => this.slotLines().some(l => l.mode === 'Oral'));
+  sensoryApproved = computed(() => this.approvedSlots().includes(this.slot()));
 
-  // sensory check requested for today's meals (key = slot label)
-  private requested = signal<string[]>([]);
-  sensoryRequested = computed(() => this.requested().includes(this.slot()));
-  private loadSensory() { this.api.sensory().subscribe({ next: d => this.requested.set(d.meals.filter(m => m.requested).map(m => m.slot)), error: () => {} }); }
-  requestSensory() {
-    const m = this.slotMeals()[0]; if (!m) return;
-    this.busy.set(true); this.error.set('');
-    this.api.requestSensory(slotKey(this.slot())).subscribe({
-      next: () => { this.busy.set(false); this.loadSensory(); },
-      error: e => { this.busy.set(false); this.error.set(errMsg(e)); }
-    });
+  override load() {
+    super.load();
+    this.api.sensory().subscribe({ next: d => this.approvedSlots.set(d.meals.filter(m => m.approved).map(m => m.slot)), error: () => {} });
   }
 
   all = computed(() => consolidate(this.slotLines()));
   rows = computed(() => { const s = this.q().trim().toLowerCase(); return this.all().filter(r => !s || r.item.toLowerCase().includes(s) || r.id.toLowerCase().includes(s)); });
-  patientsN = computed(() => new Set(this.slotLines().map(l => l.patientId)).size);
   isPrepared = computed(() => this.slotMeals().length > 0 && this.slotMeals().every(m => stageAtLeast(m, 'Prepared')));
   slotHasRevised = computed(() => this.slotLines().some(l => !!l.isRevised));
   firstPrepared = computed(() => this.firstTime(this.slot(), 'preparedAtUtc'));

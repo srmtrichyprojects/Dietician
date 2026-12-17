@@ -14,7 +14,7 @@ export class PollService implements OnDestroy {
   private api = inject(ApiService);
   private sub?: Subscription;
 
-  readonly feed = signal<NotificationFeed>({ unread: 0, pendingQueries: 0, items: [] });
+  readonly feed = signal<NotificationFeed>({ unread: 0, pendingQueries: 0, pendingSensory: 0, items: [] });
   readonly tick = signal(0);
 
   start() {
@@ -27,7 +27,7 @@ export class PollService implements OnDestroy {
     });
   }
 
-  stop() { this.sub?.unsubscribe(); this.sub = undefined; this.feed.set({ unread: 0, pendingQueries: 0, items: [] }); }
+  stop() { this.sub?.unsubscribe(); this.sub = undefined; this.feed.set({ unread: 0, pendingQueries: 0, pendingSensory: 0, items: [] }); }
 
   refreshNow() { this.api.notifications().pipe(catchError(() => of(null))).subscribe(f => { if (f) this.feed.set(f); }); }
 

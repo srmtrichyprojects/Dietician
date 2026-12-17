@@ -4,7 +4,7 @@ import { ApiService } from '../../core/api.service';
 import { fmtQty } from '../../core/export';
 import { KitchenHistoryRow } from '../../core/models';
 import { PollService } from '../../core/poll.service';
-import { dateTimeOf, isoToDisp } from '../../core/util';
+import { isoToDisp } from '../../core/util';
 import { IconComponent } from '../../shared/icon.component';
 import { SlotTabsComponent } from '../logistics/slot-tabs.component';
 
@@ -27,20 +27,20 @@ import { SlotTabsComponent } from '../logistics/slot-tabs.component';
       <div class="overflow-x-auto overflow-y-hidden">
         <table class="w-full">
           <thead><tr class="bg-slate-50 border-b border-slate-200">
-            <th class="th">Date</th><th class="th">Sent to transport</th><th class="th">Acknowledged by transport</th><th class="th"></th>
+            <th class="th">Date</th><th class="th">Prepared at</th><th class="th">Sensory approved at</th><th class="th">Sent to transport at</th><th class="th">Acknowledged at</th><th class="th">View</th>
           </tr></thead>
           <tbody class="divide-y divide-slate-100">
             @for (r of slotRows(); track r.date) {
               <tr class="hover:bg-slate-50 transition-colors">
                 <td class="px-4 py-3.5 text-sm font-semibold text-slate-800 whitespace-nowrap">{{ disp(r.date) }}</td>
-                <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ r.sentToTransportAtUtc ? stamp(r.sentToTransportAtUtc) : '-' }}</td>
-                <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">
-                  @if (r.acknowledgedAtUtc) { {{ r.acknowledgedByName || 'Transport team' }} · {{ stamp(r.acknowledgedAtUtc) }} } @else { - }
-                </td>
+                <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ r.preparedAtUtc ? time(r.preparedAtUtc) : '-' }}</td>
+                <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ r.sensoryApprovedAtUtc ? time(r.sensoryApprovedAtUtc) : '-' }}</td>
+                <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ r.sentToTransportAtUtc ? time(r.sentToTransportAtUtc) : '-' }}</td>
+                <td class="px-4 py-3.5 text-sm text-slate-600 whitespace-nowrap">{{ r.acknowledgedAtUtc ? time(r.acknowledgedAtUtc) : '-' }}</td>
                 <td class="px-4 py-3.5"><button type="button" class="btn-outline py-1 px-3 text-xs" (click)="open.set(r)">View</button></td>
               </tr>
             } @empty {
-              <tr><td colspan="4" class="px-5 py-12 text-center text-sm text-slate-400">{{ loaded() ? 'No ' + slot() + ' meals prepared in this period.' : 'Loading…' }}</td></tr>
+              <tr><td colspan="6" class="px-5 py-12 text-center text-sm text-slate-400">{{ loaded() ? 'No ' + slot() + ' meals prepared in this period.' : 'Loading…' }}</td></tr>
             }
           </tbody>
         </table>
@@ -87,7 +87,8 @@ export class KitchenHistoryComponent {
   loaded = signal(false);
   open = signal<KitchenHistoryRow | null>(null);
   from = signal(''); to = signal('');
-  disp = isoToDisp; stamp = dateTimeOf; fmt = fmtQty;
+  disp = isoToDisp; fmt = fmtQty;
+  time = (utc: string) => new Date(utc).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' });
   slotRows = computed(() => this.rows().filter(r => r.slot === this.slot()));
 
   constructor() { effect(() => { this.poll.tick(); untracked(() => this.reload()); }); }

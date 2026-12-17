@@ -305,3 +305,13 @@ public class SensoryObservation : BaseEntity
     public AppUser ObservedBy { get; set; } = null!;
     public DateTime ObservedAtUtc { get; set; } = DateTime.UtcNow;
 }
+
+/// <summary>Dietitian approval of a prepared Oral meal session on a date before kitchen dispatch.</summary>
+public class SensoryApproval : BaseEntity
+{
+    public DateOnly Date { get; set; }
+    public MealSlot Slot { get; set; }
+    public int ApprovedByUserId { get; set; }
+    public AppUser ApprovedBy { get; set; } = null!;
+    public DateTime ApprovedAtUtc { get; set; } = DateTime.UtcNow;
+}

@@ -641,6 +641,17 @@ public static class DbSeeder
             dr.AcknowledgedAtUtc = earliestDisp.AddMinutes(7);
         }
 
+        // mark today's already-dispatched Oral meal slots as sensory approved so dispatch consistency holds
+        var approvedToday = db.DietOrders.Local
+            .Where(o => o.Mode == FeedingMode.Oral)
+            .SelectMany(o => o.Meals.Where(m => o.StartDate.AddDays(m.Day - 1) == today && m.Stage >= MealStage.Dispatched)
+                .Select(m => new { m.Slot, DispAt = m.DispatchedAtUtc ?? now }))
+            .GroupBy(x => x.Slot)
+            .Select(g => new { Slot = g.Key, DispAt = g.Min(x => x.DispAt) })
+            .ToList();
+        foreach (var a in approvedToday)
+            db.SensoryApprovals.Add(new SensoryApproval { Date = today, Slot = a.Slot, ApprovedBy = diet1, ApprovedAtUtc = a.DispAt.AddMinutes(-5) });
+
         // ── meal quality feedbacks (covering all 5 ratings, with and without comments, plus some pending) ──
         var feedbackSamples = new (FeedbackRating rating, string? comment)[]
         {

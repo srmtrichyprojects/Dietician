@@ -62,7 +62,6 @@ export class ApiService {
     return this.http.post<M.MealFeedback>(this.u('workflow/feedback'), { mealId, rating, comment });
   }
   patientFeedback(patientId: number) { return this.http.get<M.MealFeedback[]>(this.u(`workflow/patients/${patientId}/feedback`)); }
-  kitchenFeedback() { return this.http.get<M.KitchenFeedback[]>(this.u('workflow/kitchen/feedback')); }
 
   // kitchen / transport
   production() { return this.http.get<M.ProductionLine[]>(this.u('workflow/production')); }
@@ -125,7 +124,7 @@ export class ApiService {
   // sensory check: dietitian observations, kitchen requests
   sensory(date?: string) { let p = new HttpParams(); if (date) p = p.set('date', date); return this.http.get<M.SensoryDay>(this.u('sensory'), { params: p }); }
   saveSensory(slotKey: string, items: { foodCode: string; foodName: string; observation: string }[]) { return this.http.post<void>(this.u('sensory/observations'), { slot: slotKey, items }); }
-  requestSensory(slotKey: string) { return this.http.post<void>(this.u('sensory/request'), { slot: slotKey }); }
+  approveSensory(slotKey: string) { return this.http.post<void>(this.u('sensory/approve'), { slot: slotKey }); }
   // kitchen history (foods prepared per date + meal session)
   kitchenHistory(from?: string, to?: string) {
     let p = new HttpParams(); if (from) p = p.set('from', from); if (to) p = p.set('to', to);

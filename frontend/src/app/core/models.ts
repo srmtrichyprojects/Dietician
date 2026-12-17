@@ -70,7 +70,7 @@ export interface PatientRecord {
 }
 
 export interface AppNotification { id: number; title: string; body: string; kind: string; refId: number | null; isRead: boolean; createdAtUtc: string; }
-export interface NotificationFeed { unread: number; pendingQueries: number; items: AppNotification[]; }
+export interface NotificationFeed { unread: number; pendingQueries: number; pendingSensory: number; items: AppNotification[]; }
 
 export interface FoodSubItem { itemName: string; quantity: number; unit: string; sortOrder: number; }
 export interface Food {
@@ -113,24 +113,20 @@ export interface MealFeedback {
   rating: FeedbackRating; comment: string | null; submittedByNurseId: number;
   submittedByNurseName: string; submittedAtUtc: string;
 }
-export interface KitchenFeedback {
-  date: string; dayNumber: number; mealSlot: string; ward: string; department: string;
-  rating: FeedbackRating; comment: string | null; submittedAtUtc: string;
-}
 
 export interface ProductionLine {
   mealId: number; orderId: number; patientId: number; slot: string; ward: string; wardId: number; department: string;
   stage: 'Pending' | 'Prepared' | 'Dispatched' | 'Delivered' | 'Received'; foodCode: string; foodName: string; quantity: number; unit: string;
   instruction: string; preparedAtUtc: string | null; dispatchedAtUtc: string | null; deliveredAtUtc: string | null; receivedAtUtc: string | null; receivedBy: string | null;
-  dispatchReportId: number | null; dispatchAcknowledged: boolean; acknowledgedByName: string | null; acknowledgedAtUtc: string | null; isRevised?: boolean; itemRevised?: boolean;
+  dispatchReportId: number | null; dispatchAcknowledged: boolean; acknowledgedByName: string | null; acknowledgedAtUtc: string | null; isRevised?: boolean; itemRevised?: boolean; mode?: string;
 }
 export interface KitchenHistoryFood { foodCode: string; foodName: string; quantity: number; unit: string; instruction: string; }
 export interface SensoryFood { sNo: number; foodCode: string; foodName: string; observation: string; }
-export interface SensoryMeal { slotKey: string; slot: string; requested: boolean; requestedAtUtc: string | null; foods: SensoryFood[]; }
+export interface SensoryMeal { slotKey: string; slot: string; kitchenPrepared: boolean; approved: boolean; approvedAtUtc: string | null; foods: SensoryFood[]; }
 export interface SensoryDay { date: string; editable: boolean; observedBy: string | null; meals: SensoryMeal[]; }
-export interface KitchenHistoryRow { date: string; slot: string; sentToTransportAtUtc: string | null; acknowledgedAtUtc: string | null; acknowledgedByName: string | null; foods: KitchenHistoryFood[]; }
+export interface KitchenHistoryRow { date: string; slot: string; preparedAtUtc: string | null; sensoryApprovedAtUtc: string | null; sentToTransportAtUtc: string | null; acknowledgedAtUtc: string | null; acknowledgedByName: string | null; foods: KitchenHistoryFood[]; }
 export interface BatchWard { department: string; ward: string; patients: number; deliveredAtUtc: string | null; receivedAtUtc: string | null; receivedBy: string | null; }
-export interface Batch { date: string; slot: string; patients: number; preparedAtUtc: string | null; dispatchedAtUtc: string | null; wards: BatchWard[]; }
+export interface Batch { date: string; slot: string; patients: number; preparedAtUtc: string | null; dispatchedAtUtc: string | null; acknowledgedAtUtc: string | null; totalQuantity: number; wards: BatchWard[]; }
 
 export type LabTestPriority = 'Low' | 'High';
 export type LabTestStatus = 'Pending' | 'Reported';
